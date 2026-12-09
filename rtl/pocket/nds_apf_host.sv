@@ -70,7 +70,7 @@ module nds_apf_host #(
     parameter [31:0] DIAG_BYTES = 32'h0008_0000,
     parameter [31:0] MS_CLOCKS = 32'd74250,
     parameter integer PASS_A = 1,                   // 0: no pass A (the DS core), fetches at once
-    // 1: the save flush. On sv_dirty (about a second after the game's last write to its save memory) the save slot is written
+    // 1: the save flush. On sv_dirty (the game wrote its save memory) the save slot is written
     // back with a target "data slot write" (0x0184) from nds_save_read's bridge window (SAVE_WIN), so the file on the SD card
     // follows the game and not only the quit. 0: sv_dirty, sv_hold and sv_ready are unused
     parameter integer SAVE_FLUSH = 0
@@ -92,12 +92,12 @@ module nds_apf_host #(
     // APF target command
     output reg tgt_read = 0,
     // save flush (SAVE_FLUSH)
-    input wire sv_dirty,                        // one clock: the game wrote its save memory and has stopped
+    input wire sv_dirty,                        // one clock: the game wrote its save memory
     input wire sv_hold,                         // no new flush (the Pocket has asked for the save itself)
     input wire sv_ready,                        // nds_save_read: the run sv_start began has its first words
-    output reg sv_start = 0,                    // one clock: nds_save_read starts a run
-    output reg tgt_write = 0,
-    output reg tgt_sv = 0,                      // the target command in flight is the save's (slot, window and length)
+    output wire sv_start,                       // one clock: nds_save_read starts a run
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) output reg tgt_write = 0,
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) output reg tgt_sv = 0,                      // the target command in flight is the save's (slot, window and length)
     output wire [31:0] tgt_offset, tgt_bridge, tgt_length,
     input wire tgt_ack, tgt_done,
     input wire [2:0] tgt_err,
@@ -206,10 +206,13 @@ module nds_apf_host #(
 
     // ---------------- target commands ----------------
     localparam [2:0] T_IDLE = 0, T_RUN = 1, T_MARK = 2, T_DONE = 3, T_SVS = 4, T_SVW = 5;
-    reg sv_pend = 0;
-    wire sv_go = SAVE_FLUSH != 0 && sv_pend && !sv_hold && save_bytes != 0;
+    // (no clock enables or synchronous clears of their own on the flush's registers: the device has no LAB to
+    // spare for another control set, #1855 LABs of 1848 with them)
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg sv_pend = 0;
+    wire sv_go = SAVE_FLUSH != 0 && sv_pend && !sv_hold && save_type != 0;
     reg [2:0] tst = T_IDLE;
     reg low_seen = 0, direct = 0;
+    assign sv_start = tst == T_SVS;
     reg [2:0] err = 0;
     // pass A
     reg a_pending = 0;
@@ -235,7 +238,6 @@ module nds_apf_host #(
     always @(posedge clk) begin
         if (fc_recv) fc_pending <= 1;
         mark_wr <= 0;
-        sv_start <= 0;
         if (SAVE_FLUSH != 0 && sv_dirty) sv_pend <= 1;
         if (reset) begin
             tst <= T_IDLE; tgt_read <= 0; a_state <= 0; a_pending <= 0; fc_pending <= 0;
@@ -257,7 +259,7 @@ module nds_apf_host #(
                 end else if (sv_go && a_state[1]) begin
                     // (writes during the flush bring another sv_dirty: the next flush follows them)
                     if (!sv_dirty) sv_pend <= 0;
-                    sv_start <= 1; tst <= T_SVS;
+                    tst <= T_SVS;
                 end
             end
             T_RUN: begin
@@ -302,7 +304,7 @@ module nds_apf_host #(
     // ---------------- bridge writes ----------------
     // (window 3, 0x10300000: the boot ROM image, ID 12, for nds_top BOOT_SRAM; no CRC)
     wire in_load = bridge_addr[31:22] == 10'b0001_0000_00;
-    wire in_fetch = tst == T_RUN && !direct && !tgt_sv && bridge_addr[31:16] == FETCH_WIN[31:16]
+    wire in_fetch = tst == T_RUN && !direct && bridge_addr[31:16] == FETCH_WIN[31:16]
                     && bridge_addr[15:0] < tgt_length[15:0] && bridge_addr[14:12] < fc_blocks;
     wire in_direct = tst == T_RUN && direct && bridge_addr[31:18] == DIRECT_WIN[31:18];
     reg [13:0] fslot_m;

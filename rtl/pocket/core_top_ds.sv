@@ -365,7 +365,7 @@ module core_top #(
     wire [15:0] rq_id;
     wire tgt_read, tgt_ack, tgt_done;
     wire tgt_write, tgt_sv, sv_start, sv_ready, sv_dirty74;   // the save flush (nds_apf_host SAVE_FLUSH)
-    reg sv_hold = 1'b0;
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg sv_hold = 1'b0;
     wire [2:0] tgt_err;
     wire [31:0] tgt_offset, tgt_bridge, tgt_length;
     wire [9:0] dt_addr;
@@ -831,21 +831,17 @@ module core_top #(
             rq_save <= {bridge_wr_data[23:16], bridge_wr_data[31:24]} == SAVE_SLOT;
 `endif
     wire [15:0] rq_sid = DIAG != 0 ? rq_id : rq_save ? SAVE_SLOT : ~SAVE_SLOT;
-    // the save flush: 64 frames after the game's last save write a toggle to clk_74a; once the Pocket asks for a
-    // slot itself (the quit) no new flush starts, so it cannot restart the ring under the Pocket's own read
+    // the save flush: every word the game writes to its save memory as a toggle to clk_74a (no idle timer: the
+    // device has no room for its counter; a flush that the game writes into is followed by another). Once the
+    // Pocket asks for a slot itself (the quit) no new flush starts, so it cannot restart the ring under the Pocket's
+    // own read
     wire sv_wr_sys;
-    reg sv_tgl = 1'b0, sv_act = 1'b0;
-    reg [5:0] sv_fr = 6'd0;
-    always @(posedge clk_sys)
-        if (sv_wr_sys) begin sv_act <= 1'b1; sv_fr <= 6'd0; end
-        else if (sv_act && frame_pulse) begin
-            sv_fr <= sv_fr + 1'b1;
-            if (&sv_fr) begin sv_act <= 1'b0; sv_tgl <= !sv_tgl; end
-        end
+    reg sv_tgl = 1'b0;
+    always @(posedge clk_sys) sv_tgl <= sv_tgl ^ sv_wr_sys;
     (* async_reg = "true" *) reg [2:0] sv_tgl74 = 3'b0;
     always @(posedge clk_74a) begin
         sv_tgl74 <= {sv_tgl74[1:0], sv_tgl};
-        if (rq) sv_hold <= 1'b1;
+        sv_hold <= sv_hold || rq;
     end
     assign sv_dirty74 = sv_tgl74[2] ^ sv_tgl74[1];
     nds_save_read #(.BASE_W(24'h04_0000), .TWO(DIAG != 0), .SLOT_ID(SAVE_SLOT)) save_read (.clk(clk_74a), .reset(rst_74),
