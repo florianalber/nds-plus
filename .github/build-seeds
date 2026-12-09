@@ -2,5 +2,4 @@
 # of scripts/build_ds.sh. With Quartus Lite 23.1.1 (no LogicLock) on v0.5.5:
 #   pass: 7asR (+0.018 ns), 11asR (+0.032 ns)
 #   fail: 1asR (-0.112), 2asR (-0.299), 3asR (-0.755), 5asR (hold -0.156), 13asR (-0.186)
-11asR
 7asR
