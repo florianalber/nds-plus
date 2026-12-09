@@ -1,0 +1,3 @@
+# Fitter seeds to build, one job each: the seed number with the setting letters
+# of scripts/build_ds.sh (BUILDING.md: 1asR is the usual one).
+1asR
