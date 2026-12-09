@@ -3,4 +3,12 @@
 #   pass: 7asR (+0.018 ns), 11asR (+0.032 ns)
 #   fail: 1asR (-0.112), 2asR (-0.299), 3asR (-0.755), 5asR (hold -0.156), 13asR (-0.186)
 # with the save flush and WIFI 0 (cec671e): PASS 13asR +0.010; FAIL 7asR -0.171, 11asR -0.450, 9asR -0.872
+# PSRAM write bursts + the ARM9's block write-back: seed sweep
 13asR
+7asR
+11asR
+1asR
+2asR
+3asR
+5asR
+9asR

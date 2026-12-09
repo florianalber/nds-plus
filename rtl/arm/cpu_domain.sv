@@ -66,6 +66,7 @@ module cpu_domain #(
   output logic        b9_n8,
   input  logic        b9_rvalid,
   input  logic        b9_wnext,         // A9_EVBW: the fabric takes the block write's word on b9_wdata this clock
+  output logic        b9_w4,            // A9_EVBW: the block write is 4 words (the line's dirty half)
   output logic        b9_req,
   output logic        b9_we,
   output logic [31:0] b9_addr,
@@ -131,13 +132,13 @@ module cpu_domain #(
   logic [3:0]  c_b9_be, c_x7_be, c_f7_be, c_b9_tmr;
   logic [17:2] c_x7_addr;
 
-  logic        c_b9_n8;
+  logic        c_b9_n8, c_b9_w4;
   generate if ((A9_SOLO & 2) == 0) begin : g_one
   arm_cpu #(.ITAG_ECLK(A9_ITCLK != 0 && CPU_FAST == 0), .SEP_RST(CPU_FAST == 0), .A7_DS((A9_SOLO & 4) != 0), .A9_CORE((A9_SOLO & 8) != 0), .A9_RF(A9_RF), .ARM9_EVB(A9_EVB != 0), .ARM9_EARLYD(A9_EARLYD != 0), .A9_OPT(A9_OPT), .A9_XD(A9_XD), .A9_XI(A9_XI), .ARM9_EVBW(A9_EVBW != 0 && CPU_FAST == 0), .ARM9_WAYS(ARM9_WAYS), .ARM9_IWAYS(ARM9_IWAYS), .ARM9_BURST(A9_BURST != 0), .A9_SOLO((A9_SOLO & 1) != 0), .SLOW(CPU_FAST == 0)) u_cpu (
       .clk(cclk), .clk_it(clk_sys_e), .rst(c_cpu_rst), .rst9(cpu_rst9), .rst7(cpu_rst7), .run(c_run),
       .reset_pc0(32'hFFFF_8000), .reset_pc1(32'h0000_8004), .hivecs7(1'b0),
       .wake7(c_wake7), .irq(c_irq), .fiq(2'b00),
-      .b9_n8(c_b9_n8), .b9_wnext(CPU_FAST == 0 && b9_wnext), .b9_req(c_b9_req), .b9_we(c_b9_we), .b9_addr(c_b9_addr), .b9_wdata(c_b9_wdata), .b9_be(c_b9_be), .b9_tmr(c_b9_tmr),
+      .b9_n8(c_b9_n8), .b9_w4(c_b9_w4), .b9_wnext(CPU_FAST == 0 && b9_wnext), .b9_req(c_b9_req), .b9_we(c_b9_we), .b9_addr(c_b9_addr), .b9_wdata(c_b9_wdata), .b9_be(c_b9_be), .b9_tmr(c_b9_tmr),
       .b9_ack(c_b9_ack), .b9_rdata(c_b9_rdata),
       .a7_i_req, .a7_i_addr, .a7_i_rdata, .a7_i_ok, .a7_i_hs, .a7_i_rhw,
       .a7_d_req, .a7_d_we, .a7_d_be, .a7_d_addr, .a7_d_wdata, .a7_d_rdata, .a7_d_ok,
@@ -160,7 +161,7 @@ module cpu_domain #(
       .clk(cclk), .rst(c_cpu_rst), .rst9(c_cpu_rst), .rst7(c_cpu_rst), .run({1'b0, c_run[0]}),
       .reset_pc0(32'hFFFF_8000), .reset_pc1(32'h0000_8004), .hivecs7(1'b0),
       .wake7(1'b0), .irq({1'b0, c_irq[0]}), .fiq(2'b00),
-      .b9_n8(c_b9_n8), .b9_wnext(CPU_FAST == 0 && b9_wnext), .b9_req(c_b9_req), .b9_we(c_b9_we), .b9_addr(c_b9_addr), .b9_wdata(c_b9_wdata), .b9_be(c_b9_be), .b9_tmr(c_b9_tmr),
+      .b9_n8(c_b9_n8), .b9_w4(c_b9_w4), .b9_wnext(CPU_FAST == 0 && b9_wnext), .b9_req(c_b9_req), .b9_we(c_b9_we), .b9_addr(c_b9_addr), .b9_wdata(c_b9_wdata), .b9_be(c_b9_be), .b9_tmr(c_b9_tmr),
       .b9_ack(c_b9_ack), .b9_rdata(c_b9_rdata),
       .a7_i_req(a_a7_i_req), .a7_i_addr(a_a7_i_addr), .a7_i_rdata(32'h0), .a7_i_ok(1'b0), .a7_i_hs(), .a7_i_rhw(16'h0),
       .a7_d_req(a_a7_d_req), .a7_d_we(a_a7_d_we), .a7_d_be(a_a7_d_be), .a7_d_addr(a_a7_d_addr), .a7_d_wdata(a_a7_d_wdata), .a7_d_rdata(32'h0), .a7_d_ok(1'b0),
@@ -169,7 +170,7 @@ module cpu_domain #(
       .clk(cclk), .rst(c_cpu_rst), .rst9(c_cpu_rst), .rst7(c_cpu_rst), .run({c_run[1], 1'b0}),
       .reset_pc0(32'hFFFF_8000), .reset_pc1(32'h0000_8004), .hivecs7(1'b0),
       .wake7(c_wake7), .irq({c_irq[1], 1'b0}), .fiq(2'b00),
-      .b9_n8(b_b9_n8), .b9_wnext(1'b0), .b9_req(b_b9_req), .b9_we(b_b9_we), .b9_addr(b_b9_addr), .b9_wdata(b_b9_wdata), .b9_be(b_b9_be), .b9_tmr(b_b9_tmr),
+      .b9_n8(b_b9_n8), .b9_w4(), .b9_wnext(1'b0), .b9_req(b_b9_req), .b9_we(b_b9_we), .b9_addr(b_b9_addr), .b9_wdata(b_b9_wdata), .b9_be(b_b9_be), .b9_tmr(b_b9_tmr),
       .b9_ack(1'b0), .b9_rdata(32'h0),
       .a7_i_req, .a7_i_addr, .a7_i_rdata, .a7_i_ok, .a7_i_hs, .a7_i_rhw,
       .a7_d_req, .a7_d_we, .a7_d_be, .a7_d_addr, .a7_d_wdata, .a7_d_rdata, .a7_d_ok,
@@ -215,6 +216,7 @@ module cpu_domain #(
     assign b9_req = c_b9_req; assign b9_we = c_b9_we; assign b9_addr = c_b9_addr;
     assign b9_wdata = c_b9_wdata; assign b9_be = c_b9_be; assign b9_tmr = c_b9_tmr;
     assign b9_n8 = MR_BLOCK != 0 && c_b9_n8;
+    assign b9_w4 = c_b9_w4;
     assign c_b9_ack = (b9_n8 && !c_b9_we) ? b9_rvalid : b9_ack; assign c_b9_rdata = b9_rdata;
     assign x7_req = c_x7_req; assign x7_we = c_x7_we; assign x7_addr = c_x7_addr;
     assign x7_be = c_x7_be; assign x7_wdata = c_x7_wdata; assign x7_stores = c_x7_stores; assign x7_burst = c_x7_burst;
@@ -271,6 +273,7 @@ module cpu_domain #(
     wire   s_beat  = MR_BLOCK != 0 ? b9_rvalid : b9_ack;
     assign b9_req  = s_req9;
     assign b9_n8   = MR_BLOCK != 0 && s_n8;
+    assign b9_w4   = 1'b0;
     assign b9_addr = s_n8 && MR_BLOCK == 0 ? {s_addr9[31:5], s_k, 2'b00} : s_addr9;
     // the crossing's fields are registers here: decode them directly
     assign b9_tmr  = b9_we && s_addr9[31:12] == 20'h04000 && s_addr9[11:4] == 8'h10 ? 4'd1 << s_addr9[3:2] : 4'd0;

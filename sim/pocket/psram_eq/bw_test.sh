@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # nds_psram B8 + BW (block writes) against a shadow memory (tb_bw.sv).
 #   bw_test.sh [seeds] [reqs]        bw_test.sh mutate [seeds] [reqs]   (planted faults must fail)
-# env: STREAM, CWF (block reads from their word, as the card), BW_EARLY (the chips start on a block's first word);
+# env: STREAM, CWF (block reads from their word, as the card), BW_EARLY (the chips start on a block's first word),
+# WOFS (the controller's write-data clock against the model's: anything but 0 must fail);
 # a seed passes when the tb says PASS and nds_psram printed no ERROR (its BW_EARLY word-order check)
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -11,7 +12,7 @@ seeds=${1:-8}; reqs=${2:-3000}
 out=build/bw_test${OUT_SFX:-}; rm -rf "$out"; mkdir -p "$out"
 run() {   # run DIR DUT [DEFINE]
     nice -n 10 verilator --binary --timing -O2 -j 3 -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-MULTIDRIVEN \
-        --top-module tb_bw -GSTREAM=${STREAM:-0} -GCWF=${CWF:-0} -GBW_EARLY=${BW_EARLY:-0} ${3:+-D$3} --Mdir "$1/obj" \
+        --top-module tb_bw -GSTREAM=${STREAM:-0} -GCWF=${CWF:-0} -GBW_EARLY=${BW_EARLY:-0} -GWOFS=${WOFS:-0} ${3:+-D$3} --Mdir "$1/obj" \
         rtl/mem/psx_pq_psram.sv "$2" sim/phase1/cram_model.sv sim/phase1/sim_prims.sv \
         sim/pocket/psram_eq/tb_h1_eq.sv sim/pocket/psram_eq/tb_bw.sv > "$1/build.log" 2>&1 \
         || { grep -E "%Error" "$1/build.log" | head >&2; echo 0; return; }
@@ -36,16 +37,17 @@ mut() {   # mut N OLD NEW: a text mutant of nds_psram.sv
 mutd() {  # mutd N DEFINE: a mutant behind `ifdef DEFINE in nds_psram.sv
     mkdir -p "$out/m$1"; verdict "$1 ($2)" "$(run "$out/m$1" rtl/pocket/nds_psram.sv "$2")"
 }
-mut 1 "if (req_n8w && wi != {!req_w4, 2'b11}) begin wi <= wi + 3'd1; state <= WR; end" "if (req_n8w && wi != {!req_w4, 2'b10}) begin wi <= wi + 3'd1; state <= WR; end"
+# (writes are chip bursts: a block's burst a word short)
+mut 1 "(req_n8w ? {!req_w4, 2'b11} : 3'd0)" "(req_n8w ? {!req_w4, 2'b10} : 3'd0)"
 mut 2 "bw_k <= bw_k + 1'b1;" "bw_k <= bw_k + 3'd2;"
 [ "${STREAM:-0}" != 0 ] && mut 3 "            if (strm && tot != wc_b) begin" "            if (strm) begin"   # (STREAM's own path)
-# the 16-byte block writes (s_w4): 8 chip writes for 4 words; the record's half of the 32 bytes lost
-mut 4 "if (req_n8w && wi != {!req_w4, 2'b11}) begin wi <= wi + 3'd1; state <= WR; end" "if (req_n8w && wi != 3'd7) begin wi <= wi + 3'd1; state <= WR; end"
-mut 5 "req_n8w ? {wi[2] | b_word[2], wi[1:0]} : b_word[2:0]" "req_n8w ? wi : b_word[2:0]"
+# the 16-byte block writes (s_w4): a burst of 8 for 4 words; the record's half of the 32 bytes lost
+mut 4 "(req_n8w ? {!req_w4, 2'b11} : 3'd0)" "(req_n8w ? 3'd7 : 3'd0)"
+mut 5 "wire [21:0] chip_addr = {1'b0, b_word};" "wire [21:0] chip_addr = {1'b0, b_word[20:3], req_n8w ? 3'd0 : b_word[2:0]};"
+# the write burst's words: the step out of line with the data state (a word twice)
+mut 9 "if (w_step) wi <= wi + 3'd1;" "if (w_step && wi != 3'd0 || write_en) wi <= wi + 3'd1;"
 # a word write's word read from bwd[1] (BW: word writes go through bwd[0] too, no b_wdata)
 mutd 8 PSRAM_BWW_MUT
-# a block read after a block write keeps b_n8w (only with CWF: its burst starts at wi, not its word)
-[ "${CWF:-0}" != 0 ] && mutd 6 PSRAM_BWR_MUT
 # BW_EARLY: the request's kind only with the last word (the mem side reads the previous request's)
 [ "${BW_EARLY:-0}" != 0 ] && mutd 7 PSRAM_BWE_MUT
 true

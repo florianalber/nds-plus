@@ -21,6 +21,7 @@ module nds_mr_arb #(
     output logic        a_rvalid,
     input  logic        a_n8,               // a 32-byte block (nds_fabric MR_BLOCK): 8 read words / mr_wnext writes
     output logic        a_wnext,
+    input  logic        a_w4,               // a's block write is 4 words
     input  logic        b_req,
     input  logic        b_we,
     input  logic [22:2] b_addr,
@@ -70,7 +71,7 @@ module nds_mr_arb #(
     end
     wire sel_b = own == O_B;
     assign mr_n8   = sel_n8;
-    assign mr_w4   = sel_b && b_w4_l;
+    assign mr_w4   = sel_b ? b_w4_l : own == O_A && a_w4;
     assign a_wnext = own == O_A && !rd && mr_wnext;
     assign b_wnext = B_BLK && sel_b && !rd && mr_wnext;
     assign mr_req   = own != O_NONE && !rd;

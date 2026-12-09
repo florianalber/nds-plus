@@ -7,7 +7,7 @@
 // card's ARM9 fills). BW_EARLY: the chips start on a block's first word.
 `timescale 1ps/1ps
 `default_nettype none
-module tb_bw #(parameter integer STREAM = 0, parameter integer CWF = 0, parameter integer BW_EARLY = 0);
+module tb_bw #(parameter integer STREAM = 0, parameter integer CWF = 0, parameter integer BW_EARLY = 0, parameter integer WOFS = 0);
     reg clk_mem = 0, clk_sys = 0, clk_cram = 0;
     always #4973 clk_mem = !clk_mem;
     initial begin #14919; forever begin clk_sys = 1; #7460; clk_sys = 0; #7459; end end
@@ -17,7 +17,7 @@ module tb_bw #(parameter integer STREAM = 0, parameter integer CWF = 0, paramete
     wire ack, rv, init, cke, wnext; wire [31:0] rd;
     wire [21:16] n0a, n1a; wire [15:0] n0dq, n1dq; wire n0w, n1w;
     wire n0adv, n1adv, n0cre, n1cre, n0ce0, n0ce1, n1ce0, n1ce1, n0oe, n1oe, n0we, n1we, n0ub, n0lb, n1ub, n1lb;
-    nds_psram #(.T_INIT(200), .B8(1), .BW(1), .BW_EARLY(BW_EARLY), .STREAM(STREAM), .CWF(CWF)) dut (.clk_sys, .clk_mem, .reset_sys(rst_sys), .reset_mem(rst_mem), .initialized(init),
+    nds_psram #(.T_INIT(200), .B8(1), .BW(1), .BW_EARLY(BW_EARLY), .STREAM(STREAM), .CWF(CWF), .WOFS(WOFS)) dut (.clk_sys, .clk_mem, .reset_sys(rst_sys), .reset_mem(rst_mem), .initialized(init),
         .s_req, .s_we, .s_addr, .s_wdata, .s_be, .s_ack(ack), .s_rvalid(rv), .s_rdata(rd), .s_n8, .s_w4, .s_wnext(wnext),
         .chip_clk_en(cke), .cram0_a(n0a), .cram1_a(n1a), .cram0_dq(n0dq), .cram1_dq(n1dq), .cram0_wait(n0w), .cram1_wait(n1w),
         .cram0_adv_n(n0adv), .cram1_adv_n(n1adv), .cram0_cre(n0cre), .cram1_cre(n1cre),
@@ -100,6 +100,10 @@ module tb_bw #(parameter integer STREAM = 0, parameter integer CWF = 0, paramete
             gap = $urandom % 3 == 0 ? 0 : $urandom % 12; repeat (gap) @(posedge clk_sys);
         end
         repeat (400) @(posedge clk_sys);
+        // every write is a burst on the chips: no asynchronous write, and no burst of another length (the model's check)
+        $display("  chips: %0d + %0d write bursts, %0d + %0d words, %0d + %0d asynchronous writes, %0d + %0d errors",
+                 nc.m0.wbursts, nc.m1.wbursts, nc.m0.wwords, nc.m1.wwords, nc.m0.writes, nc.m1.writes, nc.m0.errors, nc.m1.errors);
+        if (nc.m0.writes != 0 || nc.m1.writes != 0 || nc.m0.errors != 0 || nc.m1.errors != 0) bad = bad + 1;
         $display("%s: %0d writes, %0d block writes, %0d 16-byte block writes, %0d reads, %0d block reads, %0d words checked, %0d bad (seed %0d); block read from s_req: first word %.1f, last %.1f clk_sys",
                  bad ? "FAIL" : "PASS", nw, nbw, nqw, nr, nbr, nchk, bad, seed, real'(lat_f) / nbr, real'(lat_l) / nbr);
         $finish;

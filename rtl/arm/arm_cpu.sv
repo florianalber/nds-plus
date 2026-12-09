@@ -49,6 +49,7 @@ module arm_cpu import arm_pkg::*; #(
   // ARM9 bus (from arm9_mem)
   output logic        b9_n8,
   input  logic        b9_wnext,
+  output logic        b9_w4,
   output logic        b9_req,
   output logic        b9_we,
   output logic [31:0] b9_addr,
@@ -156,7 +157,7 @@ module arm_cpu import arm_pkg::*; #(
     .d_rdata_f(m_d_rdata), .d_lw_it(m_lw_it), .d_lw_dt(m_lw_dt), .d_lw_rs(m_lw_rs), .d_ls_it(m_ls_it), .d_ls_dt(m_ls_dt),
     .d_ok(m_d_ok), .d_abort(m_d_abort), .d_wait(m_d_wait),
     .hivecs(m_hivecs),
-    .b_n8(b9_n8), .b_wnext(b9_wnext), .dg_fill(dg_fill), .b_req(b9_req), .b_we(b9_we), .b_addr(b9_addr), .b_wdata(b9_wdata), .b_be(b9_be), .b_tmr(b9_tmr),
+    .b_n8(b9_n8), .b_wnext(b9_wnext), .b_w4(b9_w4), .dg_fill(dg_fill), .b_req(b9_req), .b_we(b9_we), .b_addr(b9_addr), .b_wdata(b9_wdata), .b_be(b9_be), .b_tmr(b9_tmr),
     .b_ack(b9_ack), .b_rdata(b9_rdata));
 
   generate if (A7_DS) begin : g_a7ds
