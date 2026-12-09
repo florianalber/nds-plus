@@ -71,10 +71,9 @@ module nds_apf_host #(
     parameter [31:0] MS_CLOCKS = 32'd74250,
     parameter integer PASS_A = 1,                   // 0: no pass A (the DS core), fetches at once
     // 1: the save flush. About a second after the game's last write to its save memory the save slot is written
-    // back with a target "data slot write" (0x0184) from nds_save_read's bridge window, so the file on the SD card
+    // back with a target "data slot write" (0x0184) from nds_save_read's bridge window (SAVE_WIN), so the file on the SD card
     // follows the game and not only the quit. 0: sv_dirty, sv_hold and sv_ready are unused
-    parameter integer SAVE_FLUSH = 0,
-    parameter [31:0] SAVE_WIN = 32'h6000_0000       // nds_save_read's bridge window
+    parameter integer SAVE_FLUSH = 0
 ) (
     input wire clk, reset,
     input wire allcomplete,
