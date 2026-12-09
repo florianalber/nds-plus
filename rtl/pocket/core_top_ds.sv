@@ -666,6 +666,7 @@ module core_top #(
                 SET_CURSOR_SPEED_IDX:  set_a[SET_CURSOR_SPEED_BIT +: SET_CURSOR_SPEED_W] <= set_v(SET_CURSOR_SPEED_W);
                 SET_SCREEN_ROTATION_IDX: set_a[SET_SCREEN_ROTATION_BIT +: SET_SCREEN_ROTATION_W] <= set_v(SET_SCREEN_ROTATION_W);
                 SET_ASPECT_RATIO_IDX:  set_a[SET_ASPECT_RATIO_BIT +: SET_ASPECT_RATIO_W] <= set_v(SET_ASPECT_RATIO_W);
+                SET_SCREEN_GAP_IDX:    set_a[SET_SCREEN_GAP_BIT +: SET_SCREEN_GAP_W] <= set_v(SET_SCREEN_GAP_W);
                 SET_A_IN_TOUCH_MODE_IDX: set_a[SET_A_IN_TOUCH_MODE_BIT +: SET_A_IN_TOUCH_MODE_W] <= set_v(SET_A_IN_TOUCH_MODE_W);
                 SET_B_IN_TOUCH_MODE_IDX: set_a[SET_B_IN_TOUCH_MODE_BIT +: SET_B_IN_TOUCH_MODE_W] <= set_v(SET_B_IN_TOUCH_MODE_W);
                 SET_X_IN_TOUCH_MODE_IDX: set_a[SET_X_IN_TOUCH_MODE_BIT +: SET_X_IN_TOUCH_MODE_W] <= set_v(SET_X_IN_TOUCH_MODE_W);
@@ -883,7 +884,7 @@ module core_top #(
     wire s_de, s_hs, s_vs;
     reg vid_t = 0;                          // nds_video's output phase
     always @(posedge clk_vid) vid_t <= !vid_t;
-    nds_video video (.clk(clk_sys), .reset(rst_sys), .vid_t(vid_t), .layout_in(layout_sel), .rotation(screen_rotation), .fill(set_b[SET_ASPECT_RATIO_BIT]), .touch(cursor), .pen(pen),
+    nds_video video (.clk(clk_sys), .reset(rst_sys), .vid_t(vid_t), .layout_in(layout_sel), .rotation(screen_rotation), .fill(set_b[SET_ASPECT_RATIO_BIT]), .gap(set_b[SET_SCREEN_GAP_BIT]), .touch(cursor), .pen(pen),
         // the drawn cursor is the pen's point: it follows a gesture and returns to the cursor after it
         // (docs/touch-gestures.md; pen_x/pen_y are cur_x/cur_y when no gesture runs)
         .cur_x(pen_x), .cur_y(pen_y),
