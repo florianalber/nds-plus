@@ -6,10 +6,6 @@
 # with the PSRAM write bursts and the ARM9's block write-back (10c2c64): PASS 9asR +0.075, 13asR +0.035;
 #   FAIL 1asR -0.021, 7asR -0.051, 5asR -0.151, 11asR -0.264, 2asR -0.883, 3asR -1.239
 # An entry may carry one core_top_ds parameter: SEED@NAME=VALUE (the workflow sets that default for the build).
-# The device variants of the write burst's first data clock (PSRAM_WOFS -1 / +1):
-9asR@PSRAM_WOFS=-1
-13asR@PSRAM_WOFS=-1
-1asR@PSRAM_WOFS=-1
-9asR@PSRAM_WOFS=1
-13asR@PSRAM_WOFS=1
-1asR@PSRAM_WOFS=1
+# The device runs with PSRAM_WOFS 0 (the default); the variants -1 / +1 are not needed.
+9asR
+13asR
