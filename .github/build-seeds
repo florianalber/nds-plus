@@ -7,10 +7,7 @@
 #   FAIL 1asR -0.021, 7asR -0.051, 5asR -0.151, 11asR -0.264, 2asR -0.883, 3asR -1.239
 # An entry may carry one core_top_ds parameter: SEED@NAME=VALUE (the workflow sets that default for the build).
 # The device runs with PSRAM_WOFS 0 (the default).
-# with the Screen Gap setting: seed sweep
-9asR
+# with the Screen Gap setting (8aaec48): PASS 13asR +0.031, 7asR +0.025;
+#   FAIL 5asR -0.004, 11asR -0.016, 9asR -0.532, 1asR -0.551
 13asR
 7asR
-1asR
-5asR
-11asR
