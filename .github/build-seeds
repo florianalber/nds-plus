@@ -1,3 +1,11 @@
 # Fitter seeds to build, one job each: the seed number with the setting letters
 # of scripts/build_ds.sh (BUILDING.md: 1asR is the usual one).
-1asR
+# 1asR missed timing by 0.112 ns on one path with Quartus Lite 23.1.1 (no LogicLock in Lite).
+3asR
+5asR
+7asR
+9asR
+11asR
+13asR
+2asR
+4asR
