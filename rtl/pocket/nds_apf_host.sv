@@ -69,7 +69,11 @@ module nds_apf_host #(
     parameter integer DIAG_POS = -1,                // data.json position of the NDSDiag log slot (docs/diag.md); -1: none
     parameter [31:0] DIAG_BYTES = 32'h0008_0000,
     parameter [31:0] MS_CLOCKS = 32'd74250,
-    parameter integer PASS_A = 1                    // 0: no pass A (the DS core), fetches at once
+    parameter integer PASS_A = 1,                   // 0: no pass A (the DS core), fetches at once
+    // 1: the save flush. On sv_dirty (about a second after the game's last write to its save memory) the save slot is written
+    // back with a target "data slot write" (0x0184) from nds_save_read's bridge window (SAVE_WIN), so the file on the SD card
+    // follows the game and not only the quit. 0: sv_dirty, sv_hold and sv_ready are unused
+    parameter integer SAVE_FLUSH = 0
 ) (
     input wire clk, reset,
     input wire allcomplete,
@@ -87,6 +91,13 @@ module nds_apf_host #(
     input wire [31:0] dt_q,
     // APF target command
     output reg tgt_read = 0,
+    // save flush (SAVE_FLUSH)
+    input wire sv_dirty,                        // one clock: the game wrote its save memory and has stopped
+    input wire sv_hold,                         // no new flush (the Pocket has asked for the save itself)
+    input wire sv_ready,                        // nds_save_read: the run sv_start began has its first words
+    output wire sv_start,                       // one clock: nds_save_read starts a run
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) output reg tgt_write = 0,
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) output reg tgt_sv = 0,                      // the target command in flight is the save's (slot, window and length)
     output wire [31:0] tgt_offset, tgt_bridge, tgt_length,
     input wire tgt_ack, tgt_done,
     input wire [2:0] tgt_err,
@@ -194,9 +205,14 @@ module nds_apf_host #(
     end
 
     // ---------------- target commands ----------------
-    localparam [2:0] T_IDLE = 0, T_RUN = 1, T_MARK = 2, T_DONE = 3;
+    localparam [2:0] T_IDLE = 0, T_RUN = 1, T_MARK = 2, T_DONE = 3, T_SVS = 4, T_SVW = 5;
+    // (no clock enables or synchronous clears of their own on the flush's registers: the device has no LAB to
+    // spare for another control set, #1855 LABs of 1848 with them)
+    (* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg sv_pend = 0;
+    wire sv_go = SAVE_FLUSH != 0 && sv_pend && !sv_hold && save_type != 0;
     reg [2:0] tst = T_IDLE;
     reg low_seen = 0, direct = 0;
+    assign sv_start = tst == T_SVS;
     reg [2:0] err = 0;
     // pass A
     reg a_pending = 0;
@@ -212,9 +228,9 @@ module nds_apf_host #(
     // a 15 ns path into T_DONE's end-of-file test, #285); without pass A it is
     // never loaded and drops out
     reg [31:0] a_len = 0;
-    assign tgt_offset = direct ? a_off : fc[104:73];
-    assign tgt_bridge = direct ? DIRECT_WIN : FETCH_WIN;
-    assign tgt_length = direct ? a_len : {17'b0, fc[119:105]};
+    assign tgt_offset = tgt_sv ? 32'b0 : direct ? a_off : fc[104:73];
+    assign tgt_bridge = tgt_sv ? SAVE_WIN : direct ? DIRECT_WIN : FETCH_WIN;
+    assign tgt_length = tgt_sv ? {11'b0, save_bytes} : direct ? a_len : {17'b0, fc[119:105]};
     wire [2:0] fc_blocks = fc[72:70];
     reg restore = 0;
     reg mark_wr = 0;
@@ -222,8 +238,10 @@ module nds_apf_host #(
     always @(posedge clk) begin
         if (fc_recv) fc_pending <= 1;
         mark_wr <= 0;
+        if (SAVE_FLUSH != 0 && sv_dirty) sv_pend <= 1;
         if (reset) begin
             tst <= T_IDLE; tgt_read <= 0; a_state <= 0; a_pending <= 0; fc_pending <= 0;
+            tgt_write <= 0; tgt_sv <= 0; sv_pend <= 0;
         end else case (tst)
             T_IDLE: begin
                 if (sizes_valid && a_state == 0) begin
@@ -238,15 +256,24 @@ module nds_apf_host #(
                 end else if (fc_pending && a_state[1]) begin
                     direct <= 0; fc_pending <= 0;
                     tgt_read <= 1; low_seen <= 0; tst <= T_RUN;
+                end else if (sv_go && a_state[1]) begin
+                    // (writes during the flush bring another sv_dirty: the next flush follows them)
+                    if (!sv_dirty) sv_pend <= 0;
+                    tst <= T_SVS;
                 end
             end
             T_RUN: begin
-                if (!tgt_done) begin low_seen <= 1; tgt_read <= 0; end
+                if (!tgt_done) begin low_seen <= 1; tgt_read <= 0; tgt_write <= 0; end
                 if (low_seen && tgt_done) begin
                     err <= tgt_err;
-                    tst <= direct ? T_DONE : T_MARK;
+                    tgt_sv <= 0;
+                    tst <= tgt_sv ? T_IDLE : direct ? T_DONE : T_MARK;
                 end
             end
+            // nds_save_read drops the old run's fill count in the clock after sv_start, so sv_ready is the new run's
+            // from T_SVW on; the parameters change one clock before the command's edge
+            T_SVS: begin tgt_sv <= 1; tst <= T_SVW; end
+            T_SVW: if (sv_ready) begin tgt_write <= 1; low_seen <= 0; tst <= T_RUN; end
             T_MARK: if (!bridge_wr) begin
                 // after the command's last data word (FIFO order), in a clock
                 // with no bridge write to share the FIFO port with

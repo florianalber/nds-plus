@@ -16,7 +16,7 @@ module tb_mrblock;
     logic clk = 0, rst = 1;
     always #5 clk = !clk;
     // ARM9 and ARM7 ports
-    logic        a9_req = 0, a9_we = 0, a9_n8 = 0;
+    logic        a9_req = 0, a9_we = 0, a9_n8 = 0, a9_w4 = 0;
     logic [31:0] a9_addr = 0, a9_wdata = 0;
     logic [3:0]  a9_be = 0;
     logic        a9_ack, a9_rvalid, a9_wnext;
@@ -27,11 +27,11 @@ module tb_mrblock;
     logic        a7_ack;
     logic [31:0] a7_rdata;
     // main RAM
-    logic        fm_req, fm_we, fm_ack, fm_rvalid, fm_n8, fm_wnext;
+    logic        fm_req, fm_we, fm_ack, fm_rvalid, fm_n8, fm_wnext, fm_w4;
     logic [21:2] fm_addr;
     logic [3:0]  fm_be;
     logic [31:0] fm_wdata;
-    logic        mr_req, mr_we, mr_n8;
+    logic        mr_req, mr_we, mr_n8, mr_w4;
     logic [22:2] mr_addr;
     logic [3:0]  mr_be;
     logic [31:0] mr_wdata, mr_rdata;
@@ -44,11 +44,11 @@ module tb_mrblock;
 `endif
     nds_fabric #(.MR_BLOCK(1), .A7_FIRST(`A7F)) u_fab (.clk, .rst, .dm_unit(1'b0), .dm_more(1'b0), .dm_dst(32'd0), .dx_valid(), .dx_ready(1'b1), .dx_idle(1'b1), .wramcnt(2'd3), .pb_busy(1'b0),
         .dm_req(1'b0), .dm_we(1'b0), .dm_cpu(1'b0), .dm_size32(1'b1), .dm_addr(32'd0), .dm_src(32'd0), .dm_wdata(32'd0), .dm_ack(), .dm_rdata(),
-        .a9_req, .a9_we, .a9_addr, .a9_be, .a9_tmr(4'd0), .a9_wdata, .a9_ack, .a9_rdata, .a9_n8, .a9_rvalid, .a9_wnext,
+        .a9_req, .a9_we, .a9_addr, .a9_be, .a9_tmr(4'd0), .a9_wdata, .a9_ack, .a9_rdata, .a9_n8, .a9_w4, .a9_rvalid, .a9_wnext,
         .a7_req, .a7_we, .a7_addr, .a7_be, .a7_wdata, .a7_ack, .a7_rdata,
         .sn_req(1'b0), .sn_we(1'b0), .sn_addr(32'd0), .sn_wdata(32'd0), .sn_ack(), .sn_rdata(),
         .mr_req(fm_req), .mr_we(fm_we), .mr_addr(fm_addr), .mr_be(fm_be), .mr_wdata(fm_wdata),
-        .mr_ack(fm_ack), .mr_rvalid(fm_rvalid), .mr_rdata, .mr_n8(fm_n8), .mr_wnext(fm_wnext),
+        .mr_ack(fm_ack), .mr_rvalid(fm_rvalid), .mr_rdata, .mr_n8(fm_n8), .mr_w4(fm_w4), .mr_wnext(fm_wnext),
         .fx_req(), .fx_we(), .fx_addr(), .fx_be(), .fx_wdata(), .fx_done(1'b0), .fx_rdata(32'd0),
         .boot_addr(), .boot_q(32'd0), .ram_wdata(),
         .io_req(), .io_cpu(), .io_we(), .io_be(), .io_addr(), .io_wdata(), .io_ack(1'b0), .io_rdata(32'd0),
@@ -57,8 +57,8 @@ module tb_mrblock;
         .mon_we, .mon_master(), .mon_cpu(), .mon_addr, .mon_be, .mon_wdata);
     nds_mr_arb u_arb (.clk, .rst,
         .a_req(fm_req), .a_we(fm_we), .a_addr(fm_addr), .a_be(fm_be), .a_wdata(fm_wdata), .a_ack(fm_ack), .a_rvalid(fm_rvalid),
-        .a_n8(fm_n8), .a_wnext(fm_wnext),
-        .b_req(1'b0), .b_we(1'b0), .b_addr(21'd0), .b_wdata(32'd0), .b_ack(), .b_rvalid(),
+        .a_n8(fm_n8), .a_wnext(fm_wnext), .a_w4(fm_w4),
+        .b_req(1'b0), .b_we(1'b0), .b_addr(21'd0), .b_wdata(32'd0), .b_ack(), .b_rvalid(), .mr_w4,
         .mr_req, .mr_we, .mr_addr, .mr_be, .mr_wdata, .mr_ack, .mr_rvalid, .mr_n8, .mr_wnext);
 
     // the main-RAM model (256 words: the test's window)
@@ -66,11 +66,11 @@ module tb_mrblock;
     logic [31:0] img [0:255];             // what the CPUs wrote, in order
     int st = 0, cnt = 0, k = 0, n = 0;
     logic [9:2] ma;
-    logic mwe;
+    logic mwe, mw4;
     always @(posedge clk) begin
         mr_ack <= 0; mr_rvalid <= 0; mr_wnext <= 0;
         case (st)
-            0: if (mr_req && !mr_ack) begin st <= 1; cnt <= 2 + $urandom % 20; ma <= mr_addr[9:2]; mwe <= mr_we; n <= mr_n8 ? 8 : 4; end
+            0: if (mr_req && !mr_ack) begin st <= 1; cnt <= 2 + $urandom % 20; ma <= mr_addr[9:2]; mwe <= mr_we; mw4 <= mr_w4; n <= mr_n8 ? 8 : 4; end
             1: if (cnt > 1) cnt <= cnt - 1;
                else if (n == 8 && mwe) begin st <= 3; k <= 0; end
                else begin
@@ -92,16 +92,17 @@ module tb_mrblock;
                    st <= 5;
                end
             5: begin
-                   mem[{ma[9:5], 3'd0} + k] <= mr_wdata;
+                   // (a 4-word block: the half of the line at its address)
+                   mem[(mw4 ? {ma[9:4], 2'd0} : {ma[9:5], 3'd0}) + k] <= mr_wdata;
                    k <= k + 1;
-                   if (k == 7) begin mr_ack <= 1; st <= 4; end
+                   if (k == (mw4 ? 3 : 7)) begin mr_ack <= 1; st <= 4; end
                    else mr_wnext <= 1;
                end
             default: st <= 0;
         endcase
     end
 
-    int bad = 0, n_rd = 0, n_brd = 0, n_bwr = 0, n_wr = 0, n_mon = 0;
+    int bad = 0, n_rd = 0, n_brd = 0, n_bwr = 0, n_bww = 0, n_wr = 0, n_mon = 0;
     always @(posedge clk) if (mon_we) n_mon++;
 
     // the CPUs' order: a grant (the fabric idle, grant[1] the ARM9, grant[2] the ARM7) while both ask
@@ -139,11 +140,13 @@ module tb_mrblock;
     endtask
 
     task automatic a9_block(input bit we, input [9:5] l);
-        int got;
+        int got, h;
         @(posedge clk);
         for (int i = 0; i < 8; i++) bw[i] = $urandom;
         bk_i = 0;
-        a9_req <= 1; a9_we <= we; a9_n8 <= 1; a9_addr <= {22'h008000, l, 5'd0}; a9_be <= 4'hF; a9_wdata <= bw[0];
+        // a block write: the whole line, or (arm9_mem's half-dirty lines) its lower or upper 16 bytes as 4 words
+        h = we ? $urandom % 3 : 0;
+        a9_req <= 1; a9_we <= we; a9_n8 <= 1; a9_w4 <= h != 0; a9_addr <= {22'h008000, l, h == 2, 4'd0}; a9_be <= 4'hF; a9_wdata <= bw[0];
         got = 0;
         @(posedge clk);
         while (1) begin
@@ -154,9 +157,13 @@ module tb_mrblock;
             if (a9_ack) break;
             @(posedge clk);
         end
-        if (we) begin for (int i = 0; i < 8; i++) img[{l, 3'd0} + i] = bw[i]; n_bwr++; end
+        if (we) begin
+            if (bk_i != (h != 0 ? 4 : 8)) begin bad++; $display("block write (%0d) took %0d words", h, bk_i); end
+            for (int i = 0; i < (h != 0 ? 4 : 8); i++) img[{l, h == 2, 2'd0} + i] = bw[i];
+            n_bwr++; n_bww += h != 0 ? 4 : 8;
+        end
         else begin n_brd++; if (got != 8) begin bad++; $display("block read gave %0d words", got); end end
-        a9_req <= 0; a9_n8 <= 0;
+        a9_req <= 0; a9_n8 <= 0; a9_w4 <= 0;
     endtask
 
     task automatic a7_word(input bit we, input [9:2] a);
@@ -309,7 +316,7 @@ module tb_mrblock;
             endcase
         end
         repeat (4) @(posedge clk);            // the last write's mon_we
-        if (n_mon != n_wr + 8 * n_bwr + n_obw) begin bad++; $display("mon_we %0d, expected %0d", n_mon, n_wr + 8 * n_bwr + n_obw); end
+        if (n_mon != n_wr + n_bww + n_obw) begin bad++; $display("mon_we %0d, expected %0d", n_mon, n_wr + n_bww + n_obw); end
         $display("%s: %0d word reads, %0d word writes, %0d block reads, %0d block writes, %0d OAM writes, %0d OAM/GBA block reads, %0d errors (seed %0d)",
                  bad ? "FAIL" : "PASS", n_rd, n_wr, n_brd, n_bwr, n_obw, n_obr, bad, seed);
         $finish;

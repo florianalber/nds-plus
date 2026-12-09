@@ -2,10 +2,13 @@
 // DS main RAM on the Pocket's two PSRAM chips (docs/psram-ds.md, room item
 // H1): nds_psram_port's clk_sys contract and psx_psram_pair's sequencer in
 // one, for what the DS core issues: word writes with byte enables, 16-byte
-// reads and 32-byte block reads (two 16-byte reads, or B8: one 8-word burst), die 0. The chips run
-// psx_pq_psram (PocketQuake's timing) unchanged, and every pin and every
-// s_* output is meant to match nds_psram_port + psx_psram_pair (PAIRED=1,
-// LIVE_REQ=1, WRITE_GAP=0) clock for clock (sim/pocket/psram_eq/h1_eq.sh).
+// reads and 32-byte block reads (two 16-byte reads, or B8: one 8-word burst), die 0. Reads run
+// psx_pq_psram's burst (PocketQuake's timing) unchanged. Writes are synchronous
+// bursts too (nds_pq_psram2 below: a word is a burst of one, a BW block one burst
+// of 4 or 8), no longer psx_pq_psram's asynchronous writes: the pins of a write
+// differ from nds_psram_port + psx_psram_pair's, so h1_eq.sh and the other
+// clock-for-clock comparisons hold for reads only; bw_test.sh checks the writes
+// against a shadow memory on cram_model's burst writes.
 // Gone: halfword packets and odd starts, the map check, the fill stream and
 // block writes (no DS client issues them: a block request with s_we is a
 // sim error).
@@ -17,14 +20,15 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     // (docs/psram-ds.md "B8"); 0: as before
     parameter integer B8 = 0,
     // 1: a 32-byte block write (s_n8 with s_we): the 8 words are taken on
-    // s_wnext, one a clock, s_ack with the last, then written as 8 chip
-    // writes in one request (one crossing) while the client goes on; 0: a
+    // s_wnext, one a clock, s_ack with the last, then written as one chip
+    // burst in one request (one crossing) while the client goes on; 0: a
     // block write is an error, as before (docs/psram-ds.md "BW"). With s_w4
     // the block is 4 words (16 bytes at s_addr[20:2]: one 3D store record)
     parameter integer BW = 0,
-    // BW: 1 sends the block to the chips with its first word (the toggle, busy) instead of its last: the chips write a
-    // word in ~11 clk_mem and the client hands one over every clk_sys, so word k is in bwd long before the chips
-    // reach it (the 3D store's records, core_top_ds STORE_BW 4); s_ack still comes with the last word
+    // BW: 1 sends the block to the chips with its first word (the toggle, busy) instead of its last: the burst's
+    // first word goes out about 10 clk_mem after the toggle, one a clk_mem after it, and the client hands one over
+    // every clk_sys, so word k is in bwd before the chips reach it (100 + 10 k ns against 15 k ns; the simulation
+    // check below) (the 3D store's records, core_top_ds STORE_BW 4); s_ack still comes with the last word
     parameter integer BW_EARLY = 0,
     // 1 (with B8): a block read's words go out on s_rvalid as they arrive
     // (a word count crosses to clk_sys, Gray-coded through two flops),
@@ -37,7 +41,9 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     // B8's two 8x16 burst buffers in M10K (core_top_ds RAM_MOVE 32), read on clk_sys's falling edge: written on
     // clk_mem long before they are read (STREAM: the Gray count crosses after the write; else before done_t flips),
     // so the word is the same as the MLABs' read without a clock; s_rdata takes it at the next rising edge
-    parameter integer FE_RD = 0) (
+    parameter integer FE_RD = 0,
+    // the first word of a write burst a clock earlier (-1) or later (+1) than the datasheet's reading (nds_pq_psram2 WOFS)
+    parameter integer WOFS = 0) (
     input wire clk_sys, clk_mem, reset_sys, reset_mem,
     output reg initialized = 0,
     // clk_sys: s_req held until s_ack (one pulse); s_req drops the cycle after
@@ -108,10 +114,7 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
                 bw_c <= 1; bw_k <= 3'd0; b_word <= {s_addr[20:3], s_w4 & s_addr[2], 2'b00}; b_w4 <= s_w4;
             end else if (!busy && !bw_c && s_req && !s_ack && out_n == 0 && !blk && !strm && s_n8) begin
                 blk <= B8 == 0; half <= 0; b_write <= 1'b0; b_n8 <= B8 != 0; strm <= st_on;
-                // (BW: a block write before left b_n8w set: its chip_addr would take wi, not the critical word)
-`ifndef PSRAM_BWR_MUT
                 b_n8w <= 1'b0;
-`endif
                 b_word <= CWF != 0 ? s_addr[20:0] : {s_addr[20:3], 3'b000};
                 busy <= 1; s_ack <= 1; req_t <= !req_t;
             end else if (!busy && !bw_c && s_req && !s_ack && out_n == 0 && !blk && !strm) begin
@@ -187,7 +190,8 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     // The chips read the held request directly (b_word, b_wdata, b_be: their two-clk_mem-edge paths, build_ds.sh; no
     // copies here). The address pins follow b_word while the chips aren't selected.
     // (a 4-word block: b_word[2] keeps its half of the 32-byte line, wi counts 0-3)
-    wire [21:0] chip_addr = {1'b0, b_word[20:3], req_n8w ? {wi[2] | b_word[2], wi[1:0]} : b_word[2:0]};
+    // (a block write is one burst from its first word: b_word, as a 4-word block's half of the line)
+    wire [21:0] chip_addr = {1'b0, b_word};
 `ifdef PSRAM_BWW_MUT
     wire [15:0] wdata0 = BW != 0 ? bwd[wi ^ 3'(!req_n8w)][15:0] : b_wdata[15:0], wdata1 = BW != 0 ? bwd[wi ^ 3'(!req_n8w)][31:16] : b_wdata[31:16];   // deliberate bug: a word write's word from bwd[1]
 `else
@@ -195,6 +199,7 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     wire [15:0] wdata0 = BW != 0 ? bwq[15:0] : b_wdata[15:0], wdata1 = BW != 0 ? bwq[31:16] : b_wdata[31:16];
 `endif
     wire [1:0] avail, cbusy;
+    wire w_step;
     wire [15:0] rdata0, rdata1;
     // (one sequencer for both chips, nds_pq_psram2 below: psx_pq_psram's pins on each, clock for clock)
     wire [1:0] c_adv, c_cre, c_ce0, c_ce1, c_oe, c_we, c_ub, c_lb;
@@ -204,10 +209,10 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     wire [1:0] wait_r;
     nds_pq_cap chip0 (.clk(clk_mem), .dq(cram0_dq), .wt(cram0_wait), .cram_dq_r(dq_r0), .cram_wait_r(wait_r[0]));
     nds_pq_cap chip1 (.clk(clk_mem), .dq(cram1_dq), .wt(cram1_wait), .cram_dq_r(dq_r1), .cram_wait_r(wait_r[1]));
-    nds_pq_psram2 #(.CLOCK_SPEED(CLOCK_MHZ), .EARLY(B8 != 0)) chips (.dq_r0(dq_r0), .dq_r1(dq_r1), .wait_r(wait_r),
+    nds_pq_psram2 #(.CLOCK_SPEED(CLOCK_MHZ), .EARLY(B8 != 0), .WOFS(WOFS)) chips (.w_step(w_step),.dq_r0(dq_r0), .dq_r1(dq_r1), .wait_r(wait_r),
         .clk(clk_mem), .bank_sel(bank), .addr(chip_addr),
         .write_en(write_en), .data_in0(wdata0), .data_in1(wdata1), .be(b_be),
-        .sync_burst_en(burst_en), .sync_burst_len(req_n8 ? 3'd7 : 3'd3), .config_en(config_en), .config_data(BCR_Q),
+        .sync_burst_en(burst_en), .sync_burst_len(req_write ? (req_n8w ? {!req_w4, 2'b11} : 3'd0) : req_n8 ? 3'd7 : 3'd3), .config_en(config_en), .config_data(BCR_Q),
         .read_avail(avail), .data_out0(rdata0), .data_out1(rdata1), .busy(cbusy),
         .cram0_a(cram0_a), .cram1_a(cram1_a), .cram0_dq(cram0_dq), .cram1_dq(cram1_dq),
         .cram_adv_n(c_adv), .cram_cre(c_cre), .cram_ce0_n(c_ce0), .cram_ce1_n(c_ce1), .cram_oe_n(c_oe), .cram_we_n(c_we),
@@ -269,7 +274,9 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     end endgenerate
     assign req_ready = !reset_mem && state == IDLE;
     assign rsp_valid = !reset_mem && state == RSP;
-    assign chip_clk_en = state == RD_DATA;
+    // the chip clock runs through a burst: a read's, and a write's up to its last word's clock (not the one after it,
+    // when CE# is on its way up: a clock there would write a ninth word)
+    assign chip_clk_en = state == RD_DATA || (state == WR_WAIT && (write_en || cbusy != 2'b00));
     // a read is 4 words, a write 1 (the pair's words = (halfwords + 1) / 2)
     wire [3:0] words = req_write ? 4'd1 : req_n8 ? 4'd8 : 4'd4;
 
@@ -295,12 +302,12 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
             end
             // chip_addr moves in WR/RD, as the pair's: the chips' A pins follow it while idle
             WR: begin
-                // (BW: a block write's word wi of bwd, all bytes)
+                // (one burst: a word with its lanes, or BW: a block's words wi of bwd, all bytes)
                 write_en <= 1; state <= WR_WAIT;
             end
-            WR_WAIT: if (!write_en && cbusy == 2'b00) begin
-                if (req_n8w && wi != {!req_w4, 2'b11}) begin wi <= wi + 3'd1; state <= WR; end
-                else state <= RSP;
+            WR_WAIT: begin
+                if (w_step) wi <= wi + 3'd1;
+                if (!write_en && cbusy == 2'b00) state <= RSP;
             end
             RD: begin burst_en <= 1; state <= RD_DATA; end
             RD_DATA: begin
@@ -317,7 +324,7 @@ module nds_psram #(parameter real CLOCK_MHZ = 100.541946, parameter integer T_IN
     // BW_EARLY: the chips never take a block word before the client has handed it over (bw_k counts them in)
     // synthesis translate_off
     always @(posedge clk_mem)
-        if (BW != 0 && !reset_mem && bw_c && req_n8w && state == WR && wi >= bw_k)
+        if (BW != 0 && !reset_mem && bw_c && req_n8w && w_step && wi >= bw_k)
             $display("nds_psram: ERROR: the block write's word %0d goes to the chips before it is taken at %0t", wi, $time);
     // synthesis translate_on
     // synthesis translate_on
@@ -329,15 +336,21 @@ endmodule
 // decode and the latency count are shared; each chip's pins come from its view of the state (st), with
 // psx_pq_psram's assignments in its order, so every pin is as before, clock for clock. Only what nds_psram uses:
 // no async reads, LATCH_DATA 0, no debug counters.
-module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4, parameter EARLY = 0) (
+// Writes are synchronous bursts (the chips' BCR is synchronous, fixed latency: a write is the read's burst with WE#
+// low at the address edge, OE# high, the words on DQ from the latency on, one a clock, CE# up after the last): a word
+// write is a burst of one with its byte lanes, a block write one burst of 4 or 8. WOFS moves the first word's clock
+// (0: the clock at which a read's first word is valid; -1 / +1: a clock earlier / later, for the device variants).
+// w_step: the word on data_in is taken at this edge (the next one the clock after).
+module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4, parameter EARLY = 0, parameter integer WOFS = 0) (
     input wire clk,
     input wire bank_sel,
     input wire [21:0] addr,
     input wire write_en,
     input wire [15:0] data_in0, data_in1,
     input wire [3:0] be,                    // {chip 1 high, low, chip 0 high, low}: a chip writes with either set
+    output wire w_step,
     input wire sync_burst_en,
-    input wire [2:0] sync_burst_len,        // halfwords - 1: nds_psram's bursts are 4 or 8 halfwords (3 or 7)
+    input wire [2:0] sync_burst_len,        // halfwords - 1: nds_psram's read bursts are 4 or 8 halfwords (3 or 7), its writes 1, 4 or 8
     input wire config_en,
     input wire [15:0] config_data,
     output wire [1:0] read_avail,
@@ -364,11 +377,6 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
     localparam integer DATA_AFTER_ADDR_UNLATCH_CYCLE_COUNT = `PQ_CEIL(8 / PERIOD);
     localparam integer TOTAL_WRITE_CYCLE_COUNT = `PQ_CEIL(70 / PERIOD);
     localparam [7:0] STATE_NONE = 0;
-    localparam [7:0] WRITE_INITIAL_COUNT = 1;
-    localparam [7:0] STATE_WRITE_ADV_END = WRITE_INITIAL_COUNT - 1 + ADV_CYCLE_COUNT;
-    localparam [7:0] STATE_WRITE_ADDR_LATCH_END = STATE_WRITE_ADV_END + ADDR_HOLD_AFTER_ADV_CYCLE_COUNT;
-    localparam [7:0] STATE_WRITE_DATA_START = STATE_WRITE_ADDR_LATCH_END + DATA_AFTER_ADDR_UNLATCH_CYCLE_COUNT;
-    localparam [7:0] STATE_WRITE_DATA_END = WRITE_INITIAL_COUNT + TOTAL_WRITE_CYCLE_COUNT;
     localparam [7:0] STATE_CONFIG_CRE_WAIT = 48, STATE_CONFIG_CRE_SETUP = 49, STATE_CONFIG_START = 50;
     localparam [7:0] STATE_CONFIG_ADV_END = STATE_CONFIG_START + ADV_CYCLE_COUNT - 1;
     localparam [7:0] STATE_CONFIG_HOLD_END = STATE_CONFIG_START + TOTAL_WRITE_CYCLE_COUNT;
@@ -392,8 +400,12 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
     localparam integer LW = $clog2(SYNC_LATENCY + 1);
     reg [LW-1:0] lq;
     wire [5:0] latency_counter = 6'(lq);
-    reg [1:0] dp = 2'b00, en = 2'b00, on = 2'b00;
+    reg [1:0] dp = 2'b00, en = 2'b00, on = 2'b00;   // (on: the chips in the burst: both for a read, a write's by its lanes)
     reg [1:0] dp_n, en_n, on_n;
+    reg wr = 1'b0;                                  // the burst is a write
+    localparam integer WLAT = SYNC_LATENCY - 1 + WOFS;   // a write's latency count: its data state a clock before the read's (the word is on DQ the clock after it is taken)
+    wire [1:0] wt_e = {2{wr}} | ~wait_r2;           // a chip's burst word moves: every clock in a write, by its WAIT in a read
+    assign w_step = state == STATE_SYNC_DATA && wr && dp != 2'b00;
     // each chip's halfwords left: at most 7 (sync_burst_len), so 3 bits; bc0/bc1 are their views at psx_pq_psram's width
     reg [2:0] bq0, bq1;
     wire [5:0] bc0 = {3'd0, bq0}, bc1 = {3'd0, bq1};
@@ -405,20 +417,19 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
         if (state != STATE_NONE) sn = state + 8'd1;
         case (state)
             STATE_NONE:
-                if (write_en && we_c != 2'b00) begin sn = WRITE_INITIAL_COUNT; on_n = we_c; end
+                if (write_en && we_c != 2'b00) begin sn = STATE_SYNC_CE_SETUP; on_n = we_c; end
                 else if (config_en) sn = STATE_CONFIG_CRE_WAIT;
-                else if (sync_burst_en) sn = STATE_SYNC_CE_SETUP;
-            STATE_WRITE_DATA_END: sn = STATE_NONE;
+                else if (sync_burst_en) begin sn = STATE_SYNC_CE_SETUP; on_n = 2'b11; end
             STATE_CONFIG_HOLD_END: sn = STATE_NONE;
             STATE_SYNC_CE_SETUP: sn = STATE_SYNC_SETUP;
             STATE_SYNC_SETUP: sn = STATE_SYNC_WAIT;
             STATE_SYNC_WAIT:
-                if (latency_counter == 6'd0) begin sn = STATE_SYNC_DATA; dp_n = 2'b11; en_n = 2'b00; end
+                if (latency_counter == 6'd0) begin sn = STATE_SYNC_DATA; dp_n = on; en_n = 2'b00; end
                 else sn = STATE_SYNC_WAIT;
             STATE_SYNC_DATA: begin
                 en_n = 2'b00;
-                if (dp[0] && !wait_r2[0] && bc0 == 6'd0) begin dp_n[0] = 1'b0; en_n[0] = 1'b1; end
-                if (dp[1] && !wait_r2[1] && bc1 == 6'd0) begin dp_n[1] = 1'b0; en_n[1] = 1'b1; end
+                if (dp[0] && wt_e[0] && bc0 == 6'd0) begin dp_n[0] = 1'b0; en_n[0] = 1'b1; end
+                if (dp[1] && wt_e[1] && bc1 == 6'd0) begin dp_n[1] = 1'b0; en_n[1] = 1'b1; end
                 sn = (dp_n != 2'b00 || en_n != 2'b00) ? STATE_SYNC_DATA : STATE_NONE;
             end
             default: ;
@@ -431,7 +442,10 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
         sq <= sn[5:0];
 `endif
         dp <= dp_n; en <= en_n; on <= on_n;
-        if (state == STATE_NONE && !(write_en && we_c != 2'b00) && !config_en && sync_burst_en) begin
+        if (state == STATE_NONE && write_en && we_c != 2'b00) begin
+            wr <= 1'b1; lq <= WLAT[LW-1:0]; bq0 <= sync_burst_len; bq1 <= sync_burst_len;
+        end else if (state == STATE_NONE && !config_en && sync_burst_en) begin
+            wr <= 1'b0;
 `ifdef PQ_LC_MUT
             lq <= SYNC_LATENCY[LW-1:0] - 1'b1;                    // deliberate bug: one latency clock short
 `else
@@ -444,8 +458,8 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
 `endif
         end
         if (state == STATE_SYNC_SETUP || (state == STATE_SYNC_WAIT && latency_counter != 6'd0)) lq <= lq - 1'b1;
-        if (state == STATE_SYNC_DATA && dp[0] && !wait_r2[0] && bq0 != 3'd0) bq0 <= bq0 - 3'd1;
-        if (state == STATE_SYNC_DATA && dp[1] && !wait_r2[1] && bq1 != 3'd0) bq1 <= bq1 - 3'd1;
+        if (state == STATE_SYNC_DATA && dp[0] && wt_e[0] && bq0 != 3'd0) bq0 <= bq0 - 3'd1;
+        if (state == STATE_SYNC_DATA && dp[1] && wt_e[1] && bq1 != 3'd0) bq1 <= bq1 - 3'd1;
     end
     // synthesis translate_off
     always @(posedge clk)
@@ -463,12 +477,12 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
     assign data_out0 = do0; assign data_out1 = do1;
     // the shared state's decode, once for both chips (eff above, as flags: a write state counts for a chip in it
     // (on), the burst's data state for a chip in its data phase (dp) or end state (en); else the chip is idle)
-    wire s_none = state == STATE_NONE, s_wr = state != STATE_NONE && state < 8'd20;
-    wire s_wadv = state == STATE_WRITE_ADV_END, s_wlat = state == STATE_WRITE_ADDR_LATCH_END;
-    wire s_wdst = state == STATE_WRITE_DATA_START, s_wend = state == STATE_WRITE_DATA_END;
+    wire s_none = state == STATE_NONE;
+    wire s_pre = state == STATE_SYNC_CE_SETUP || state == STATE_SYNC_SETUP || state == STATE_SYNC_WAIT;   // the burst before its data
     wire s_ccs = state == STATE_CONFIG_CRE_SETUP, s_cadv = state == STATE_CONFIG_ADV_END, s_chold = state == STATE_CONFIG_HOLD_END;
     wire s_sce = state == STATE_SYNC_CE_SETUP, s_ssu = state == STATE_SYNC_SETUP, s_sdata = state == STATE_SYNC_DATA;
-    wire n_none = sn == STATE_NONE, n_wr = sn != STATE_NONE && sn < 8'd20, n_wdst = sn == STATE_WRITE_DATA_START;
+    wire n_none = sn == STATE_NONE;
+    wire n_pre = sn == STATE_SYNC_CE_SETUP || sn == STATE_SYNC_SETUP || sn == STATE_SYNC_WAIT;
     wire n_ccs = sn == STATE_CONFIG_CRE_SETUP, n_sdata = sn == STATE_SYNC_DATA;
     genvar c;
     generate for (c = 0; c < 2; c = c + 1) begin : g_chip
@@ -477,7 +491,7 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
         // uses, from the next state (sn) and the next per-chip flags (on_n, dp_n, en_n), so a flag here equals the
         // decode of state the release used, clock for clock, and the long route ends in a flag beside the chip's
         // pins instead of crossing the pin logic. (st_none, below, was already this form: f_none's copy.)
-        reg r_wadv = 0, r_wlat = 0, r_wdst = 0, r_wend = 0, r_ccs = 0, r_cadv = 0, r_chold = 0, r_sce = 0, r_ssu = 0;
+        reg r_ccs = 0, r_cadv = 0, r_chold = 0, r_sce = 0, r_ssu = 0;
         reg r_data = 0, r_end = 0;
         // The flags' next values (sn == K) from the state itself, not through sn's adder and case: a counted state
         // K is state K - 1; a write's first state (ADV_CYCLE_COUNT 1) and the sync burst's first state come from
@@ -485,41 +499,33 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
         // data phase) or from SYNC_DATA for a chip still in it. st_none's no longer passes the latency count
         // (#3374: latency_counter -> st_none / r_data -0.571 ns). (With the card's 100.54 MHz cycle counts; other
         // clocks keep the sn decode.)
-        wire nf_wadv, nf_wlat, nf_wdst, nf_wend, nf_ccs, nf_cadv, nf_chold, nf_sce, nf_ssu, nf_data, nf_end, nx_none;
+        wire nf_ccs, nf_cadv, nf_chold, nf_sce, nf_ssu, nf_data, nf_end, nx_none;
         if (ADV_CYCLE_COUNT == 1 && STATE_CONFIG_HOLD_END == STATE_SYNC_CE_SETUP - 8'd1) begin : g_nd
-            wire ws = s_none && write_en && we_c != 2'b00;            // a write starts (sn = WRITE_INITIAL_COUNT)
-            wire ss = s_none && !ws && !config_en && sync_burst_en;    // a sync burst starts (sn = STATE_SYNC_CE_SETUP)
-            wire s_lt19 = state[7:5] == 3'd0 && !(state[4] && (state[3:2] != 2'd0 || state[1:0] == 2'd3));   // state < 19, bit tests
-            assign nf_wadv = ws && we_c[c];
-            assign nf_wlat = state == STATE_WRITE_ADDR_LATCH_END - 8'd1 && on[c];
-            assign nf_wdst = state == STATE_WRITE_DATA_START - 8'd1 && on[c];
-            assign nf_wend = state == STATE_WRITE_DATA_END - 8'd1 && on[c];
+            wire ws = s_none && write_en && we_c != 2'b00;            // a write burst starts (sn = STATE_SYNC_CE_SETUP)
+            wire ss = s_none && !ws && !config_en && sync_burst_en;    // a read burst starts (sn = STATE_SYNC_CE_SETUP)
             assign nf_ccs = state == STATE_CONFIG_CRE_SETUP - 8'd1;
             assign nf_cadv = state == STATE_CONFIG_ADV_END - 8'd1;
             assign nf_chold = state == STATE_CONFIG_HOLD_END - 8'd1;
-            assign nf_sce = ss;
-            assign nf_ssu = s_sce;
+            assign nf_sce = ss || (ws && we_c[c]);
+            assign nf_ssu = s_sce && on[c];
 `ifdef PQ_DIRECT_MUT
             assign nf_data = (state == STATE_SYNC_WAIT && latency_counter == 6'd1) || (s_sdata && dp_n[c]);   // deliberate bug: a clock early
 `else
-            assign nf_data = (state == STATE_SYNC_WAIT && latency_counter == 6'd0) || (s_sdata && dp_n[c]);
+            assign nf_data = (state == STATE_SYNC_WAIT && latency_counter == 6'd0 && on[c]) || (s_sdata && dp_n[c]);
 `endif
             assign nf_end = s_sdata && en_n[c];
-            // sn == STATE_NONE: idle with no start, a write's or the configuration's last state, the burst's end, the
-            // count's wrap; a write state (1-19) without this chip; the data state with this chip done
-            assign nx_none = (s_none && !ws && !config_en && !sync_burst_en) || s_wend || s_chold || state == 8'hFF ||
+            // sn == STATE_NONE: idle with no start, the configuration's last state, the burst's end; a write burst
+            // without this chip (its start, the states before the data); the data state with this chip done or not in it
+            assign nx_none = (s_none && !ws && !config_en && !sync_burst_en) || s_chold ||
                              (s_sdata && !dp_n[c] && !en_n[c]) || (ws && !we_c[c]) ||
-                             (state != STATE_NONE && s_lt19 && !s_wend && !on[c]);
+                             (s_pre && !on[c]);
         end else begin : g_ns
-            assign nf_wadv = sn == STATE_WRITE_ADV_END && on_n[c]; assign nf_wlat = sn == STATE_WRITE_ADDR_LATCH_END && on_n[c];
-            assign nf_wdst = sn == STATE_WRITE_DATA_START && on_n[c]; assign nf_wend = sn == STATE_WRITE_DATA_END && on_n[c];
             assign nf_ccs = sn == STATE_CONFIG_CRE_SETUP; assign nf_cadv = sn == STATE_CONFIG_ADV_END;
-            assign nf_chold = sn == STATE_CONFIG_HOLD_END; assign nf_sce = sn == STATE_SYNC_CE_SETUP; assign nf_ssu = sn == STATE_SYNC_SETUP;
+            assign nf_chold = sn == STATE_CONFIG_HOLD_END; assign nf_sce = sn == STATE_SYNC_CE_SETUP && on_n[c]; assign nf_ssu = sn == STATE_SYNC_SETUP && on_n[c];
             assign nf_data = sn == STATE_SYNC_DATA && dp_n[c]; assign nf_end = sn == STATE_SYNC_DATA && en_n[c];
-            assign nx_none = n_none || (n_wr && !on_n[c]) || (n_sdata && !dp_n[c] && !en_n[c]);
+            assign nx_none = n_none || (n_pre && !on_n[c]) || (n_sdata && !dp_n[c] && !en_n[c]);
         end
         always @(posedge clk) begin
-            r_wadv <= nf_wadv; r_wlat <= nf_wlat; r_wdst <= nf_wdst; r_wend <= nf_wend;
             r_ccs <= nf_ccs; r_cadv <= nf_cadv; r_chold <= nf_chold; r_sce <= nf_sce; r_ssu <= nf_ssu;
             r_data <= nf_data; r_end <= nf_end;
         end
@@ -532,7 +538,7 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
         wire start_config = f_none && !wen && config_en;
         wire start_read = f_none && !wen && !config_en && sync_burst_en;
         wire select_chip = start_write || start_read || r_ccs;
-        wire end_access = r_wend || r_chold || f_end;
+        wire end_access = r_chold || f_end;
         wire release_chip = f_none || end_access;
         wire read_word = f_data && !wait_r2[c];
         reg [21:16] cram_a;
@@ -542,40 +548,39 @@ module nds_pq_psram2 #(parameter CLOCK_SPEED = 48.0, parameter SYNC_LATENCY = 4,
         reg [15:0] dq_r2;
         reg read_avail_r = 0;
         reg [15:0] data_out_r;
-        reg st_none = 1, st_wdata = 0, st_cfg = 0;
+        reg st_none = 1, st_cfg = 0;
         assign f_none = st_none;
         // synthesis translate_off
         always @(posedge clk)
-            if (f_none != (s_none || (s_wr && !on[c]) || (s_sdata && !dp[c] && !en[c])) || r_data != (s_sdata && dp[c]) ||
-                r_end != (s_sdata && en[c]) || r_wadv != (s_wadv && on[c]) || r_wlat != (s_wlat && on[c]) ||
-                r_wdst != (s_wdst && on[c]) || r_wend != (s_wend && on[c]) || r_ccs != s_ccs || r_cadv != s_cadv ||
-                r_chold != s_chold || r_sce != s_sce || r_ssu != s_ssu)
+            if (f_none != (s_none || (s_pre && !on[c]) || (s_sdata && !dp[c] && !en[c])) || r_data != (s_sdata && dp[c]) ||
+                r_end != (s_sdata && en[c]) || r_ccs != s_ccs || r_cadv != s_cadv ||
+                r_chold != s_chold || r_sce != (s_sce && on[c]) || r_ssu != (s_ssu && on[c]))
                 $display("nds_pq_psram2: ERROR: chip %0d's retimed pin decode differs from the state's at %0t", c, $time);
         // synthesis translate_on
         always @(posedge clk) dq_r2 <= dqi;
         always @(posedge clk) begin
             // The phases are exclusive. Each pin uses the transitions that
             // change its level, with the previous level on other phases.
-            oe_n <= !r_ssu && (f_none || f_end || oe_n);
-            adv_n <= !(start_write || r_ccs || r_sce) && (adv_n || f_none || r_wadv || r_cadv || r_ssu);
+            oe_n <= !(r_ssu && !wr) && (f_none || f_end || oe_n);
+            adv_n <= !(r_ccs || r_sce) && (adv_n || f_none || r_cadv || r_ssu);
             cre <= start_config || (cre && !f_none && !r_chold);
             ce0_n <= !(select_chip && !bank_sel) && (ce0_n || release_chip);
             ce1_n <= !(select_chip && bank_sel) && (ce1_n || release_chip);
-            we_n <= !(start_write || r_ccs) && (we_n || f_none || r_wend || r_chold);
-            ub_n <= !(start_read || (start_write && cbe[1])) && (ub_n || f_none || r_wend || f_end);
-            lb_n <= !(start_read || (start_write && cbe[0])) && (lb_n || f_none || r_wend || f_end);
+            we_n <= !(start_write || r_ccs) && (we_n || f_none || f_end || r_chold);
+            ub_n <= !(start_read || (start_write && cbe[1])) && (ub_n || f_none || f_end);
+            lb_n <= !(start_read || (start_write && cbe[0])) && (lb_n || f_none || f_end);
             bsy <= !end_access && (!f_none || wen || config_en || sync_burst_en);
-            data_out_en <= !(r_wlat || r_wend || r_chold || r_ssu) && (data_out_en || select_chip || r_wdst);
+            // (a read lets go of DQ after the address, a write drives it to the burst's end)
+            data_out_en <= !(r_chold || (r_ssu && !wr) || f_end) && (data_out_en || select_chip);
             if (f_none) cram_a <= addr[21:16];
             else if (r_ccs) cram_a <= {2'b00, 2'b10, 2'b00};       // A[19]: the BCR (64 Mbit die)
             read_avail_r <= read_word;
             if (read_word) data_out_r <= dq_r2;
             // (cram_data from flags registered with the next state, as psx_pq_psram's: its IOE timing)
             st_none  <= nx_none;
-            st_wdata <= nf_wdst;
             st_cfg   <= nf_ccs;
             if (st_none) cram_data <= addr[15:0];
-            else if (st_wdata) cram_data <= din;
+            else if (r_data && wr) cram_data <= din;
             else if (st_cfg) cram_data <= config_data;
         end
         if (c == 0) begin : g_o0

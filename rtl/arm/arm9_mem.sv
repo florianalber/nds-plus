@@ -94,6 +94,7 @@ module arm9_mem import arm_pkg::*; #(
   // one b_ack each; b_addr follows k as it does without BURST
   output logic        b_n8,
   input  logic        b_wnext,    // EVBW: the bus takes the word on b_wdata this clock
+  output logic        b_w4,       // EVBW: the block write is one half of the line (4 words at b_addr), the dirty one
   output logic [1:0]  dg_fill,              // {I, D} line fill starts (one clock), for the diagnostics
   output logic        b_req,
   output logic        b_we,
@@ -430,7 +431,8 @@ module arm9_mem import arm_pkg::*; #(
   logic [2:0]  ev_k;
   logic [1:0]  vdh, ev_dh;                  // the victim's / the eviction buffer's dirty halves {upper, lower}
   // a write-back skips a clean half's words (no bus write: main RAM keeps what a DMA put there); EVBW writes the
-  // whole block. ARM9_HDIRTY_MUT (mutant): every word written, as before
+  // dirty half as a 4-word block (b_w4), or the whole block with both dirty. ARM9_HDIRTY_MUT (mutant): every word
+  // written, as before
 `ifdef ARM9_HDIRTY_MUT
   wire         ev_skip = 1'b0, wr_skip = 1'b0;
 `else
@@ -1300,9 +1302,14 @@ module arm9_mem import arm_pkg::*; #(
     b_wdata = wbuf_d;
     b_be = 4'hF;
     b_n8 = (BURST && (st == S_FILL || st == S_IFILL)) || (EVBW && st == S_EVDRN);
+`ifdef ARM9_HDIRTY_MUT
+    b_w4 = 1'b0;
+`else
+    b_w4 = EVBW && st == S_EVDRN && ev_dh != 2'b11;
+`endif
     case (st)
       S_WDRAIN: begin b_we = 1'b1; b_addr = wbuf_a; b_be = wbuf_be; b_tmr = wbuf_tmr; end
-      S_EVDRN:  begin b_we = 1'b1; b_addr = EVBW ? {ev_a, 5'b0} : {ev_a, k[2:0], 2'b00}; b_wdata = ev_rd; end
+      S_EVDRN:  begin b_we = 1'b1; b_addr = EVBW ? {ev_a, b_w4 && ev_dh[1], 4'b0} : {ev_a, k[2:0], 2'b00}; b_wdata = ev_rd; end
       S_RD1:    begin b_addr = {dp_a[31:2], 2'b00}; end
       S_IRD1:   begin b_addr = {ip_a[31:2], 2'b00}; end
       S_EVWR:   begin b_we = 1'b1; b_wdata = dc_aq[vway[WB-1:0]];
@@ -1571,7 +1578,11 @@ module arm9_mem import arm_pkg::*; #(
           ev_a <= {ev_lane[DTW-1:0], dset};
           ev_dh <= vdh;
           ev_v <= 1'b1;
+`ifdef ARM9_HDIRTY_MUT
           ev_k <= 3'd0;
+`else
+          ev_k <= {EVBW && vdh == 2'b10, 2'b00};   // (EVBW: a block of the upper half alone starts at its word 4)
+`endif
           k <= 3'd0;
           begin st <= S_FILL; sbr <= sbr_of(S_FILL); end
         end

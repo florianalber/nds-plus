@@ -159,6 +159,7 @@ module nds_top #(
     // 1: ARM9 line fills as one request (arm9_mem BURST): with CPU_FAST it crosses to clk_sys once
     // per line, not once per word
     parameter integer A9_BURST = 1,
+    parameter integer A9_EVBW = 0,   // 1: the eviction buffer drains as one block write, 4 or 8 words (arm9_mem EVBW; with nds_psram's burst writes)
     parameter integer A9_EVB = 0,    // 1: the ARM9's dirty fill victim goes to an eviction buffer, the fill starts at once (arm9_mem EVB)
     parameter integer A9_XD = 0,      // ARM9 cache sets: 2^XD (D) / 2^XI (I) times the DS's
     parameter integer A9_XI = 0,
@@ -198,6 +199,7 @@ module nds_top #(
     input  logic [7:0]  save_info,      // the shell's save types for the boot program (docs/saves.md), static
     input  logic [20:0] sv_loaded,      // bytes of the loaded save file, static
     output logic [2:0]  save_type,      // BOOTCTL[6:4], the boot program's save type (static after boot)
+    output logic        sv_wr,          // one clock per word the cart writes to its save memory (the shell's save flush)
     // the WiFi block's bus, ARM7 0x04800000+: requests out always; with WIFI = 2 the
     // answer (wx_ack any later cycle, wx_rdata) and IRQ pulses (wx_irq, the ARM7's IF
     // bit 24) come in; with WIFI = 1 nds_wifi's answers go out on wx_rtl_* (lockstep checks)
@@ -624,10 +626,10 @@ module nds_top #(
     (* preserve, dont_merge *) reg cpu_rst7_q = 1'b1;
     always_ff @(posedge clk) begin cpu_rst9_q <= rst || !ld_fin; cpu_rst7_q <= rst || !ld_fin; end
     cpu_domain #(.A7_ER(A7_ER), .A7_XB(A7_XB), .A7_HS(A7_HS), .A7_DW(A7_DW), .A7_ITD(A7_ITD), .A9_ITCLK(A9_ITCLK), .CPU_FAST(CPU_FAST), .ARM9_WAYS(GPU3D ? 2 : 4), .ARM9_IWAYS(A9_IWAYS), .ARM7_CACHE(ARM7_CACHE),
-                 .A7_IL(A7_IL), .A7_DL(A7_DL), .A7_TPUMP(A7_TPUMP), .A7_IW(A7_IW), .A9_RF(A9_RF), .A9_BURST(A9_BURST), .A9_EVB(A9_EVB), .A9_EARLYD(A9_EARLYD), .A7_BOOTF(BOOT_SRAM), .A9_OPT(A9_OPT), .A9_XD(A9_XD), .A9_XI(A9_XI), .MR_BLOCK(MR_BLOCK), .A9_SOLO(A9_SOLO)) u_cpud (
+                 .A7_IL(A7_IL), .A7_DL(A7_DL), .A7_TPUMP(A7_TPUMP), .A7_IW(A7_IW), .A9_RF(A9_RF), .A9_BURST(A9_BURST), .A9_EVB(A9_EVB), .A9_EVBW(A9_EVBW), .A9_EARLYD(A9_EARLYD), .A7_BOOTF(BOOT_SRAM), .A9_OPT(A9_OPT), .A9_XD(A9_XD), .A9_XI(A9_XI), .MR_BLOCK(MR_BLOCK), .A9_SOLO(A9_SOLO)) u_cpud (
         .clk, .clk_cpu, .clk_2x, .clk_sys_e, .rst, .cpu_rst(cpu_rst_q), .cpu_rst9(cpu_rst9_q), .cpu_rst7(cpu_rst7_q),
         .run({!dma_busy[1], DMA9_RUN != 0 || !dma_busy[0]}), .irq({irq7, irq9}), .wake7, .wramcnt,
-        .b9_n8, .b9_rvalid, .b9_wnext, .b9_req, .b9_we, .b9_addr, .b9_wdata, .b9_be, .b9_tmr, .b9_ack, .b9_rdata,
+        .b9_n8, .b9_rvalid, .b9_wnext, .b9_w4, .b9_req, .b9_we, .b9_addr, .b9_wdata, .b9_be, .b9_tmr, .b9_ack, .b9_rdata,
         .p7_ib, .boot_qa, .p7_db, .p7_dboot, .boot_qb,
         .x7_req, .x7_we, .x7_addr, .x7_be, .x7_wdata, .x7_stores, .x7_burst, .x7_done, .x7_rdata(fr_rdata),
         .fr_inv, .fr_inv_a,
@@ -664,9 +666,9 @@ module nds_top #(
     // main RAM: the fabric and the 3D polygon store
     logic        fm_req, fm_we, fm_ack, fm_rvalid, g3_req, g3_we, g3_ack, g3_rvalid, g3_urg;
     logic        g3_n8, g3_w4, g3_wnext;          // G3D_BW: the store's blocks
-    logic        fm_n8, fm_wnext;
+    logic        fm_n8, fm_wnext, fm_w4;
     // the ARM9's block requests (MR_BLOCK; arm9_mem's side connects b9_n8)
-    logic        b9_n8, b9_rvalid, b9_wnext;
+    logic        b9_n8, b9_rvalid, b9_wnext, b9_w4;
 
     // diagnostics (outputs diag_*, docs/diag.md): plain wires, pruned when unconnected
     logic        dg_b9q;
@@ -683,7 +685,7 @@ module nds_top #(
     logic [3:0]  fm_be;
     logic [31:0] fm_wdata, g3_wdata;
     nds_mr_arb #(.B_BLK(GPU3D != 0 && (G3D_BW & 3) != 0)) u_mrarb (.clk, .rst,
-        .a_req(fm_req), .a_we(fm_we), .a_addr(fm_addr), .a_be(fm_be), .a_wdata(fm_wdata), .a_ack(fm_ack), .a_rvalid(fm_rvalid), .a_n8(fm_n8), .a_wnext(fm_wnext),
+        .a_req(fm_req), .a_we(fm_we), .a_addr(fm_addr), .a_be(fm_be), .a_wdata(fm_wdata), .a_ack(fm_ack), .a_rvalid(fm_rvalid), .a_n8(fm_n8), .a_wnext(fm_wnext), .a_w4(fm_w4),
         .b_req(g3_req), .b_we(g3_we), .b_addr(g3_addr), .b_wdata(g3_wdata), .b_urg(g3_urg), .b_n8(g3_n8), .b_w4(g3_w4),
         .b_ack(g3_ack), .b_rvalid(g3_rvalid), .b_wnext(g3_wnext),
         .mr_req, .mr_we, .mr_addr, .mr_be, .mr_wdata, .mr_ack, .mr_rvalid, .mr_n8, .mr_w4, .mr_wnext);
@@ -698,12 +700,12 @@ module nds_top #(
     nds_fabric #(.A9_CWF((A9_OPT >> 30) & 1), .MR_BLOCK(MR_BLOCK), .BOOT_SRAM(BOOT_SRAM), .OAM_SHARE(OAM_SHARE), .A7_IO(A7_IO), .DMA_FAST(DMA_UNIT != 0), .DMA_RA(DMA_RA), .DMA_B8(DMA_B8), .DMA_PACE(DMA_PACE), .DMA_PACE_GX(DMA_PACE_GX), .DMA_GX(GPU3D != 0 ? DMA_GX : 0), .DMA_PW(DMA_PW), .PO_WD(PO_WD), .DMA_IOF(DMA_IOF), .GX_REL(GX_REL), .DMA_PMM(DMA_PMM), .A7_FIRST(A7_FIRST), .DMA_UALL(DMA_UNIT != 0 && DMA_UALL != 0 ? 1 : 0)) u_fab (.clk, .rst, .wramcnt, .pb_busy(use_d),
         .dm_req, .dm_we, .dm_cpu, .dm_size32, .dm_addr, .dm_src, .dm_unit, .dm_more, .dm_dst, .dx_valid, .dx_ready, .dx_idle, .dm_wdata, .dm_ack, .dm_rdata,
         .a9_req(b9_req && !(DMA9_RUN != 0 && dma_busy[0])), .a9_we(b9_we), .a9_addr(b9_addr), .a9_be(b9_be), .a9_tmr(b9_tmr), .a9_wdata(b9_wdata),
-        .a9_ack(b9_ack), .a9_rdata(b9_rdata), .a9_n8(b9_n8), .a9_rvalid(b9_rvalid), .a9_wnext(b9_wnext),
+        .a9_ack(b9_ack), .a9_rdata(b9_rdata), .a9_n8(b9_n8), .a9_w4(b9_w4), .a9_rvalid(b9_rvalid), .a9_wnext(b9_wnext),
         .a7_req(f7_req), .a7_we(f7_we), .a7_addr(f7_addr), .a7_be(f7_be), .a7_wdata(f7_wdata),
         .a7_ack(f7_ack), .a7_rdata(f7_rdata),
         .sn_req(sn_req), .sn_we(sn_we), .sn_addr(sn_addr), .sn_wdata(sn_wdata), .sn_ack(sn_ack), .sn_rdata(sn_rdata),
         .mr_req(fm_req), .mr_we(fm_we), .mr_addr(fm_addr), .mr_be(fm_be), .mr_wdata(fm_wdata),
-        .mr_ack(fm_ack), .mr_rvalid(fm_rvalid), .mr_rdata, .mr_n8(fm_n8), .mr_wnext(fm_wnext),
+        .mr_ack(fm_ack), .mr_rvalid(fm_rvalid), .mr_rdata, .mr_n8(fm_n8), .mr_w4(fm_w4), .mr_wnext(fm_wnext),
         .fx_req, .fx_we, .fx_addr, .fx_be, .fx_wdata, .fx_done, .fx_rdata(fr_rdata),
         .boot_addr(f_boot_a), .boot_q(boot_qb), .ram_wdata(f_wd),
         .io_cart_hit, .io_cart_reg, .io_req, .io_pre, .io_tmr, .io_cpu, .io_we, .io_be, .io_addr, .io_wdata, .io_ack, .io_rdata, .gx_park, .gxp_done, .gxp_rdata,
@@ -962,6 +964,7 @@ module nds_top #(
     logic [3:0]  sv_be;
     logic [31:0] sv_wdata, sv_rdata;
     assign save_type = bootctl[6:4];
+    assign sv_wr = sv_req && sv_we && sv_ack;
     nds_cart #(.QFE((RAM_MOVE & 2) != 0)) u_cart (.clk, .rst, .tick, .owner7(exmem_o7), .raw(bootctl[0]), .ir(bootctl[1]), .dsi(bootctl[7]),
         .save_type(bootctl[6:4]), .sv_loaded, .rom_size,
         .io_req(cart_req), .io_cpu, .io_we, .io_be, .io_reg(cart_reg), .io_wdata, .io_rdata(cart_rdata),

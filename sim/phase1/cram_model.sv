@@ -11,6 +11,14 @@
 //   the value stored is the last one sampled before the write ends. A rising chip-clock edge
 //     during an asynchronous write is an error (on the Pocket the chips then
 //     start a burst write: openfpga-PlayStation overnight-decisions.md 2026-10-15).
+//   - Synchronous burst write (BCR bit 15 = 0): a chip-clock rising edge with
+//     CE#, ADV# and WE# low (CRE low) latches the address. The first word is
+//     taken from DQ at edge LAT + 1 + WOFS (the edge at which a read's first
+//     word is valid, WOFS 0: the datasheet's "same latency"; WOFS moves it for
+//     the controller's device variants), one word at every edge after it, with
+//     the lanes UB#/LB# as they are at that edge, until CE# rises. Edges with
+//     CE# and WE# low before the latching edge do nothing. A burst of other
+//     than 1, 4 or 8 words is an error (WCHK: nds_psram writes no others).
 //   - CRE high: the latched address is a configuration register write;
 //     A[19:18] = 2'b10 is the BCR (bit 15 = 0: synchronous mode).
 //   - Synchronous burst read (BCR bit 15 = 0): a chip-clock rising edge with
@@ -23,6 +31,7 @@
 `timescale 1ns/1ps
 `default_nettype none
 module cram_model #(parameter integer LAT = 4, parameter integer ROW_WAIT = 2,
+                    parameter integer WOFS = 0, parameter integer WCHK = 1,
                     parameter real T_CK = 5.0, parameter NAME = "cram") (
     input wire sclk,
     input wire clk,
@@ -34,7 +43,7 @@ module cram_model #(parameter integer LAT = 4, parameter integer ROW_WAIT = 2,
     reg [15:0] mem [int];
     reg [15:0] bcr [0:1];
     initial begin bcr[0] = 16'h9D1F; bcr[1] = 16'h9D1F; end
-    integer errors = 0, writes = 0, bursts = 0, configs = 0;
+    integer errors = 0, writes = 0, bursts = 0, configs = 0, wbursts = 0, wwords = 0;
     function [15:0] fill(input int i);
         fill = i[15:0] ^ (i[22:7] * 16'h3b) ^ 16'h5a5a;
     endfunction
@@ -53,6 +62,10 @@ module cram_model #(parameter integer LAT = 4, parameter integer ROW_WAIT = 2,
     reg [15:0] wdata = 0;
     reg [1:0] wbe = 0;
     reg wcre = 0;
+    reg wsync = 0;                       // the write cycle is a burst write (its address was latched by the chip clock)
+    integer wedges = 0;                  // chip-clock edges in the write cycle
+    reg wbursting = 0;
+    integer wn = 0, wk = 0;
     always @(negedge sclk)
         if (wr_active) begin
             if (adv_n) wdata <= dq;
@@ -61,7 +74,16 @@ module cram_model #(parameter integer LAT = 4, parameter integer ROW_WAIT = 2,
             if (cre) wcre <= 1;
         end else begin wbe <= 0; wcre <= cre; end
     always @(negedge wr_active) begin
-        if (wcre) begin
+        if (wsync) begin
+            if (WCHK != 0 && wk != 1 && wk != 4 && wk != 8) begin
+                errors++;
+                if (errors < 10) $display("ERROR %0s: a burst write of %0d words at %0t", NAME, wk, $time);
+            end
+            wbursts++; wwords += wk;
+        end else if (wedges != 0 && !wcre) begin
+            errors++;
+            if (errors < 10) $display("ERROR %0s: chip clock edge during an asynchronous write at %0t", NAME, $time);
+        end else if (wcre) begin
             configs++;
             if (addr[19:18] == 2'b10) bcr[die] = addr[15:0];
         end else begin
@@ -74,6 +96,29 @@ module cram_model #(parameter integer LAT = 4, parameter integer ROW_WAIT = 2,
             mem[i] = h;
             writes++;
         end
+        wsync = 0; wbursting = 0; wedges = 0;
+    end
+    // ---------------- synchronous burst writes ----------------
+    reg [21:0] waddr = 0;
+    reg wdie = 0;
+    always @(posedge clk) begin
+        if (wr_active && !cre) wedges++;
+        if (ce && !adv_n && !we_n && !cre && !bcr[die_now][15]) begin
+            wbursting = 1; wsync = 1; waddr = {a, dq}; wdie = die_now; wn = 0; wk = 0;
+        end else if (wbursting && ce && !we_n) begin
+            wn++;
+            if (wn >= LAT + 1 + WOFS) begin
+                int i;
+                reg [15:0] h;
+                if (!bcr[wdie][3] && bcr[wdie][2:0] == 3'b010) i = {wdie, waddr[21:3], 3'(waddr[2:0] + wk[2:0])};
+                else i = {wdie, waddr + wk[21:0]};
+                h = peek(i);
+                if (!lb_n) h[7:0] = dq[7:0];
+                if (!ub_n) h[15:8] = dq[15:8];
+                mem[i] = h;
+                wk++;
+            end
+        end
     end
 
     // ---------------- synchronous burst reads ----------------
@@ -84,10 +129,6 @@ module cram_model #(parameter integer LAT = 4, parameter integer ROW_WAIT = 2,
     reg [15:0] dout = 0;
     reg dout_v = 0, wait_r = 1;
     always @(posedge clk) begin
-        if (wr_active && !wcre) begin
-            errors++;
-            if (errors < 10) $display("ERROR %0s: chip clock edge during an asynchronous write at %0t", NAME, $time);
-        end
         if (!ce) bursting = 0;
         else if (!adv_n && we_n && !bcr[die_now][15]) begin
             bursting = 1; baddr = {a, dq}; bdie = die_now; n = 0; k = 0; stall = 0; bursts++;

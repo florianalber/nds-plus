@@ -234,6 +234,7 @@ module core_top #(
         .dt_addr(dt_addr), .dt_wren(dt_wren), .dt_data(dt_data), .dt_q(dt_q),
         .tgt_read(tgt_read), .tgt_offset(tgt_offset), .tgt_bridge(tgt_bridge), .tgt_length(tgt_length),
         .tgt_ack(tgt_ack), .tgt_done(tgt_done), .tgt_err(tgt_err),
+        .sv_dirty(1'b0), .sv_hold(1'b0), .sv_ready(1'b0), .sv_start(), .tgt_write(), .tgt_sv(),
         .f_wr(f_wr), .f_data(f_wdata), .fc_recv(fc_recv), .fc_data(fc_data74),
         .sizes_valid(sizes_valid), .rom_size(rom_size), .bios9_size(size9), .bios7_size(size7), .fw_size(sizefw),
         .crc9(crc9), .crc7(crc7), .crcfw(crcfw), .load_jumps(load_jumps), .load_words(load_words),
@@ -357,7 +358,7 @@ module core_top #(
     wire [23:0] s_addr;
     wire [15:0] save_runs, save_errors;
     nds_save_read #(.BASE_W(SAVE_BASE_W)) save_read (.clk(clk_74a), .reset(rst_74),
-        .rq(rq), .rq_id(rq_id), .rq_ack(rq_ack), .words(save_bytes[20:2]),
+        .rq(rq), .rq_id(rq_id), .rq_ack(rq_ack), .fl(1'b0), .ready(), .words(save_bytes[20:2]),
         .bridge_rd(bridge_rd), .bridge_addr(bridge_addr), .selected(save_sel), .bridge_data(save_rd),
         .runs(save_runs), .errors(save_errors),
         .clk_bus(clk_bus), .reset_bus(rst_bus), .m_valid(s_valid), .m_addr(s_addr),

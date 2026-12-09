@@ -1,0 +1,11 @@
+# Fitter seeds to build, one job each: the seed number with the setting letters
+# of scripts/build_ds.sh. With Quartus Lite 23.1.1 (no LogicLock) on v0.5.5:
+#   pass: 7asR (+0.018 ns), 11asR (+0.032 ns)
+#   fail: 1asR (-0.112), 2asR (-0.299), 3asR (-0.755), 5asR (hold -0.156), 13asR (-0.186)
+# with the save flush and WIFI 0 (cec671e): PASS 13asR +0.010; FAIL 7asR -0.171, 11asR -0.450, 9asR -0.872
+# with the PSRAM write bursts and the ARM9's block write-back (10c2c64): PASS 9asR +0.075, 13asR +0.035;
+#   FAIL 1asR -0.021, 7asR -0.051, 5asR -0.151, 11asR -0.264, 2asR -0.883, 3asR -1.239
+# An entry may carry one core_top_ds parameter: SEED@NAME=VALUE (the workflow sets that default for the build).
+# The device runs with PSRAM_WOFS 0 (the default); the variants -1 / +1 are not needed.
+9asR
+13asR

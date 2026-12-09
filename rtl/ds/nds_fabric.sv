@@ -136,6 +136,7 @@ module nds_fabric #(
     // (main RAM only) takes a word per a9_wnext pulse (a9_wdata shows the
     // next one the cycle after) and acks with the eighth
     input  logic        a9_n8,
+    input  logic        a9_w4,              // the block write is 4 words at a9_addr (16 bytes: arm9_mem's half line)
     output logic        a9_rvalid,
     output logic        a9_wnext,
     // ARM7 slow path (nds_arm7_port)
@@ -166,6 +167,7 @@ module nds_fabric #(
     // a 32-byte block (MR_BLOCK): a read returns its 8 words on rvalid; a
     // write takes mr_wdata on each mr_wnext pulse (8), then acks
     output logic        mr_n8,
+    output logic        mr_w4,              // the ARM9's block write is 4 words (nds_psram s_w4)
     input  logic        mr_wnext,
     // shared WRAM, ARM7 WRAM, BIOS7, BIOS9 (0x1C000) in the external SRAM (nds_fr_arb; SRAM
     // byte addresses as nds_arm7_port lists them): request held until done
@@ -321,6 +323,7 @@ module nds_fabric #(
     logic [2:0]   fw;            // fill word (blocks: 0..7)
     logic         blk;           // the access is an ARM9 32-byte block
     logic [2:0]   bk;            // block write: words taken
+    logic         blk4;          // ... of 4 (a9_w4, from the grant)
     logic         rv9;           // block read: a word to the ARM9 this cycle
     // the lines' words in an MLAB at {class, word}: read with the address
     // being granted (S_IDLE), so a hit's word is there in S_GO
@@ -595,7 +598,8 @@ module nds_fabric #(
                     mst <= 2'd1; cpu <= 1'b0; we <= a9_we; addr <= a9_addr; be <= a9_be; wdata <= a9_wdata;
                     ugw <= a9gx;
                     blk <= MR_BLOCK != 0 && a9_n8;
-                    if (MR_BLOCK != 0 && a9_n8) begin addr[4:0] <= {A9_CWF != 0 && !a9_we ? a9_addr[4:2] : 3'd0, 2'b00}; be <= 4'hF; end
+                    blk4 <= a9_w4;
+                    if (MR_BLOCK != 0 && a9_n8) begin addr[4:0] <= {A9_CWF != 0 && !a9_we ? a9_addr[4:2] : {a9_we && a9_addr[4], 2'b00}, 2'b00}; be <= 4'hF; end
                 end else if (grant[2]) begin
                     mst <= 2'd2; cpu <= 1'b1; we <= a7_we; addr <= a7_addr; be <= a7_be; wdata <= a7_wdata;
                 end else begin
@@ -882,6 +886,7 @@ module nds_fabric #(
     assign mr_wdata = sd_on ? sn_wdata : pw_m ? pw_d : blk ? a9_wdata : wdata;
     assign mr_n8    = !sd_on && !pw_m && (DMA_B8 != 0 && ra_on || !ra_on && (blk || DMA_B8 != 0 && d_line && !we));
     assign a9_wnext = st == S_MAIN && blk && we && mr_wnext;
+    assign mr_w4    = !sd_on && !pw_m && !ra_on && blk && we && blk4;
     always_ff @(posedge clk) rv9 <= st == S_FILL && blk && mr_rvalid;
     assign a9_rvalid = rv9 || (done && bl_word);
 
@@ -905,7 +910,7 @@ module nds_fabric #(
     assign mon_we     = (done && we && !blk) || sd_mon || bk_mon;
     assign mon_master = sd_mon ? 2'd3 : mst;
     assign mon_cpu    = sd_mon ? 1'b1 : cpu;
-    assign mon_addr   = sd_mon ? {sn_addr[31:2], 2'b00} : bk_mon ? {addr[31:5], bk, 2'b00} : addr;
+    assign mon_addr   = sd_mon ? {sn_addr[31:2], 2'b00} : bk_mon ? {addr[31:5], bk[2] | addr[4], bk[1:0], 2'b00} : addr;
     assign mon_be     = sd_mon ? 4'hF : bk_mon ? 4'hF : be;
     assign mon_wdata  = sd_mon ? sn_wdata : bk_mon ? a9_wdata : wdata;
 endmodule
