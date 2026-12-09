@@ -78,7 +78,15 @@ jobs:
           python3 --version
           quartus_map --version
           nproc
-          scripts/build_ds.sh build/ds "$SEED"
+          # a seed entry may carry one core_top_ds parameter, SEED@NAME=VALUE: that parameter's default for this build
+          seed=${SEED%%@*}
+          if [ "$seed" != "$SEED" ]; then
+            p=${SEED#*@}; n=${p%%=*}; v=${p#*=}
+            grep -q "parameter integer $n = " rtl/pocket/core_top_ds.sv || { echo "no core_top_ds parameter $n"; exit 2; }
+            sed -i "s/\\(parameter integer $n = \\)[^,]*,/\\1$v,/" rtl/pocket/core_top_ds.sv
+            grep -n "parameter integer $n = " rtl/pocket/core_top_ds.sv | cut -c1-80
+          fi
+          scripts/build_ds.sh build/ds "$seed"
           SH
           set +e
           docker run --rm --user 0 --entrypoint bash -e SEED='${{ matrix.seed }}' \
