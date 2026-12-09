@@ -831,11 +831,17 @@ module core_top #(
             rq_save <= {bridge_wr_data[23:16], bridge_wr_data[31:24]} == SAVE_SLOT;
 `endif
     wire [15:0] rq_sid = DIAG != 0 ? rq_id : rq_save ? SAVE_SLOT : ~SAVE_SLOT;
-    // the save flush: the game's save writes as a toggle to clk_74a; once the Pocket asks for a slot itself (the
-    // quit) no new flush starts, so it cannot restart the ring under the Pocket's own read
+    // the save flush: 64 frames after the game's last save write a toggle to clk_74a; once the Pocket asks for a
+    // slot itself (the quit) no new flush starts, so it cannot restart the ring under the Pocket's own read
     wire sv_wr_sys;
-    reg sv_tgl = 1'b0;
-    always @(posedge clk_sys) if (sv_wr_sys) sv_tgl <= !sv_tgl;
+    reg sv_tgl = 1'b0, sv_act = 1'b0;
+    reg [5:0] sv_fr = 6'd0;
+    always @(posedge clk_sys)
+        if (sv_wr_sys) begin sv_act <= 1'b1; sv_fr <= 6'd0; end
+        else if (sv_act && frame_pulse) begin
+            sv_fr <= sv_fr + 1'b1;
+            if (&sv_fr) begin sv_act <= 1'b0; sv_tgl <= !sv_tgl; end
+        end
     (* async_reg = "true" *) reg [2:0] sv_tgl74 = 3'b0;
     always @(posedge clk_74a) begin
         sv_tgl74 <= {sv_tgl74[1:0], sv_tgl};

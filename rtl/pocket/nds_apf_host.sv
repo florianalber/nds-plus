@@ -70,7 +70,7 @@ module nds_apf_host #(
     parameter [31:0] DIAG_BYTES = 32'h0008_0000,
     parameter [31:0] MS_CLOCKS = 32'd74250,
     parameter integer PASS_A = 1,                   // 0: no pass A (the DS core), fetches at once
-    // 1: the save flush. About a second after the game's last write to its save memory the save slot is written
+    // 1: the save flush. On sv_dirty (about a second after the game's last write to its save memory) the save slot is written
     // back with a target "data slot write" (0x0184) from nds_save_read's bridge window (SAVE_WIN), so the file on the SD card
     // follows the game and not only the quit. 0: sv_dirty, sv_hold and sv_ready are unused
     parameter integer SAVE_FLUSH = 0
@@ -92,7 +92,7 @@ module nds_apf_host #(
     // APF target command
     output reg tgt_read = 0,
     // save flush (SAVE_FLUSH)
-    input wire sv_dirty,                        // one clock: the game wrote its save memory
+    input wire sv_dirty,                        // one clock: the game wrote its save memory and has stopped
     input wire sv_hold,                         // no new flush (the Pocket has asked for the save itself)
     input wire sv_ready,                        // nds_save_read: the run sv_start began has its first words
     output reg sv_start = 0,                    // one clock: nds_save_read starts a run
@@ -206,10 +206,8 @@ module nds_apf_host #(
 
     // ---------------- target commands ----------------
     localparam [2:0] T_IDLE = 0, T_RUN = 1, T_MARK = 2, T_DONE = 3, T_SVS = 4, T_SVW = 5;
-    // the save flush's timer: every write restarts it; it runs out 2 to 3 changes of ms[9] (1.0 to 1.5 s) later
-    reg sv_pend = 0, ms9_d = 0;
-    reg [1:0] sv_cnt = 0;
-    wire sv_go = SAVE_FLUSH != 0 && sv_pend && sv_cnt == 0 && !sv_hold && save_bytes != 0;
+    reg sv_pend = 0;
+    wire sv_go = SAVE_FLUSH != 0 && sv_pend && !sv_hold && save_bytes != 0;
     reg [2:0] tst = T_IDLE;
     reg low_seen = 0, direct = 0;
     reg [2:0] err = 0;
@@ -238,11 +236,7 @@ module nds_apf_host #(
         if (fc_recv) fc_pending <= 1;
         mark_wr <= 0;
         sv_start <= 0;
-        if (SAVE_FLUSH != 0) begin
-            ms9_d <= ms[9];
-            if (sv_dirty) begin sv_pend <= 1; sv_cnt <= 2'd3; end
-            else if (ms9_d != ms[9] && sv_cnt != 0) sv_cnt <= sv_cnt - 1'b1;
-        end
+        if (SAVE_FLUSH != 0 && sv_dirty) sv_pend <= 1;
         if (reset) begin
             tst <= T_IDLE; tgt_read <= 0; a_state <= 0; a_pending <= 0; fc_pending <= 0;
             tgt_write <= 0; tgt_sv <= 0; sv_pend <= 0;
@@ -261,7 +255,7 @@ module nds_apf_host #(
                     direct <= 0; fc_pending <= 0;
                     tgt_read <= 1; low_seen <= 0; tst <= T_RUN;
                 end else if (sv_go && a_state[1]) begin
-                    // (a write during the flush sets sv_pend again: the next flush follows it)
+                    // (writes during the flush bring another sv_dirty: the next flush follows them)
                     if (!sv_dirty) sv_pend <= 0;
                     sv_start <= 1; tst <= T_SVS;
                 end
