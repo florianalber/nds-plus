@@ -70,7 +70,7 @@ module nds_apf_host #(
     parameter [31:0] DIAG_BYTES = 32'h0008_0000,
     parameter [31:0] MS_CLOCKS = 32'd74250,
     parameter integer PASS_A = 1,                   // 0: no pass A (the DS core), fetches at once
-    // 1: the save flush. On sv_dirty (the game wrote its save memory) the save slot is written
+    // 1: the save flush. On sv_dirty (about a second after the game's last write to its save memory) the save slot is written
     // back with a target "data slot write" (0x0184) from nds_save_read's bridge window (SAVE_WIN), so the file on the SD card
     // follows the game and not only the quit. 0: sv_dirty, sv_hold and sv_ready are unused
     parameter integer SAVE_FLUSH = 0
@@ -92,7 +92,7 @@ module nds_apf_host #(
     // APF target command
     output reg tgt_read = 0,
     // save flush (SAVE_FLUSH)
-    input wire sv_dirty,                        // one clock: the game wrote its save memory
+    input wire sv_dirty,                        // one clock: the game wrote its save memory and has stopped
     input wire sv_hold,                         // no new flush (the Pocket has asked for the save itself)
     input wire sv_ready,                        // nds_save_read: the run sv_start began has its first words
     output wire sv_start,                       // one clock: nds_save_read starts a run

@@ -41,7 +41,7 @@ module core_top #(
                                      // refusals 32 % of a frame with direct-mapped, docs/results/diag055-20261129)
     parameter         A9_RF = "M10K_BMLAB", // the ARM9 register file: ports A and C in M10K (rc15f room), port B in an MLAB read into fabric flops (its shifter -> adder cones started at the M10K output: #3739/#3778/#3780)
     parameter integer SYS_PUMP = 0,                 // nds_top SYS_PUMP: sys_math's results RAM written on clk_2x (-1 M10K) and its sqrt on clk_2x
-    parameter integer WIFI = 3,                     // the DS WiFi block (nds_top WIFI; 0: absent, games see no WiFi; 3: a game's WiFi start reads back, no radio)
+    parameter integer WIFI = 0,                     // the DS WiFi block (nds_top WIFI; 0: absent, games see no WiFi; 3: a game's WiFi start reads back, no radio)
     parameter integer G2D_MOSAIC = 0,               // the 2D engine's mosaic (nds_top G2D_MOSAIC)
     parameter integer G2D_CAPTURE = 1,              // the 2D display capture (nds_top G2D_CAPTURE; 0: none, a temporary fit setting)
     parameter integer G2D_TEX_IDXW = GPU3D != 0 ? 7 : 9,   // the 2D BG texel cache: log2 blocks (64 blocks = 2 + 1 M10K; 128 = 4 + 1: docs/2d-engine.md "M10K")
@@ -831,13 +831,17 @@ module core_top #(
             rq_save <= {bridge_wr_data[23:16], bridge_wr_data[31:24]} == SAVE_SLOT;
 `endif
     wire [15:0] rq_sid = DIAG != 0 ? rq_id : rq_save ? SAVE_SLOT : ~SAVE_SLOT;
-    // the save flush: every word the game writes to its save memory as a toggle to clk_74a (no idle timer: the
-    // device has no room for its counter; a flush that the game writes into is followed by another). Once the
-    // Pocket asks for a slot itself (the quit) no new flush starts, so it cannot restart the ring under the Pocket's
-    // own read
+    // the save flush: 64 frames after the game's last save write a toggle to clk_74a; once the Pocket asks for a
+    // slot itself (the quit) no new flush starts, so it cannot restart the ring under the Pocket's own read
     wire sv_wr_sys;
-    reg sv_tgl = 1'b0;
-    always @(posedge clk_sys) sv_tgl <= sv_tgl ^ sv_wr_sys;
+    reg sv_tgl = 1'b0, sv_act = 1'b0;
+    reg [5:0] sv_fr = 6'd0;
+    always @(posedge clk_sys)
+        if (sv_wr_sys) begin sv_act <= 1'b1; sv_fr <= 6'd0; end
+        else if (sv_act && frame_pulse) begin
+            sv_fr <= sv_fr + 1'b1;
+            if (&sv_fr) begin sv_act <= 1'b0; sv_tgl <= !sv_tgl; end
+        end
     (* async_reg = "true" *) reg [2:0] sv_tgl74 = 3'b0;
     always @(posedge clk_74a) begin
         sv_tgl74 <= {sv_tgl74[1:0], sv_tgl};
