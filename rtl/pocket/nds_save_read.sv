@@ -43,6 +43,8 @@ module nds_save_read #(
     input wire clk, reset,
     input wire rq, input wire [15:0] rq_id,   // core_bridge_cmd dataslot_requestread(_id), held until ack
     output wire rq_ack,
+    input wire fl,                            // one clock: start a run without a 0x0080 (the save flush during play)
+    output wire ready,                        // the run's first words are in the ring
     input wire [18:0] words,                  // save size in words: static (the boot program's save type), so
                                               // both clocks read it directly (as core_top_ds's save facts)
     input wire bridge_rd,
@@ -74,7 +76,7 @@ module nds_save_read #(
     wire [18:0] rp = -nrq;                    // (the g_back path only)
     wire w_recv;
     wire [19:0] w_data;                       // {gen, filled}
-    wire start = rq && (is1 || is2) && !rq_d;
+    wire start = rq && (is1 || is2) && !rq_d || fl;
     // core_bridge_cmd samples the ack from the clock it raises rq and sets rq_id,
     // so a clock with rq low must not acknowledge
     assign rq_ack = rq && (!(is1 || is2) || acked && rq_d);
@@ -83,6 +85,7 @@ module nds_save_read #(
     wire [18:0] a = bridge_addr[20:2];
     localparam [18:0] AHEAD = DEPTH - BACK;   // most words filled past the furthest read
     wire ready_all = wp74 >= (words_r < AHEAD ? words_r : AHEAD);
+    assign ready = ready_all;
     reg [31:0] q = 0;
     reg serve = 0;
     // a + BACK >= rp (a 19-bit sum, wrapping as the compare does) and a >= rp from one subtraction a - rp: with
@@ -110,7 +113,7 @@ module nds_save_read #(
         if (reset) begin
             gen <= 0; acked <= 0; nrq <= 0; rnz <= 0; wp74 <= 0; runs <= 0; errors <= 0; bridge_data <= 0; sel2 <= 0;
         end else begin
-            if (start) begin gen <= !gen; acked <= 0; nrq <= 0; rnz <= 0; wp74 <= 0; runs <= runs + 1'b1; sel2 <= is2; end
+            if (start) begin gen <= !gen; acked <= 0; nrq <= 0; rnz <= 0; wp74 <= 0; runs <= runs + 1'b1; sel2 <= is2 && !fl; end
             else if (w_recv && w_data[19] == gen) wp74 <= w_data[18:0];
             if (!start && rq_d && !acked && ready_all) acked <= 1;
             if (strobe && !start) begin

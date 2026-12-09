@@ -364,6 +364,8 @@ module core_top #(
     wire rq, rq_ack;
     wire [15:0] rq_id;
     wire tgt_read, tgt_ack, tgt_done;
+    wire tgt_write, tgt_sv, sv_start, sv_ready, sv_dirty74;   // the save flush (nds_apf_host SAVE_FLUSH)
+    reg sv_hold = 1'b0;
     wire [2:0] tgt_err;
     wire [31:0] tgt_offset, tgt_bridge, tgt_length;
     wire [9:0] dt_addr;
@@ -388,10 +390,10 @@ module core_top #(
         .osnotify_inmenu(),
         .savestate_start(), .savestate_start_ack(1'b0), .savestate_start_busy(1'b0), .savestate_start_ok(1'b0), .savestate_start_err(1'b0),
         .savestate_load(), .savestate_load_ack(1'b0), .savestate_load_busy(1'b0), .savestate_load_ok(1'b0), .savestate_load_err(1'b0),
-        .target_dataslot_read(tgt_read), .target_dataslot_write(1'b0),
+        .target_dataslot_read(tgt_read), .target_dataslot_write(tgt_write),
         .target_dataslot_getfile(1'b0), .target_dataslot_openfile(1'b0),
         .target_dataslot_ack(tgt_ack), .target_dataslot_done(tgt_done), .target_dataslot_err(tgt_err),
-        .target_dataslot_id(16'd1), .target_dataslot_slotoffset(tgt_offset),
+        .target_dataslot_id(tgt_sv ? 16'd10 : 16'd1), .target_dataslot_slotoffset(tgt_offset),
         .target_dataslot_bridgeaddr(tgt_bridge), .target_dataslot_length(tgt_length),
         .target_buffer_param_struct(32'b0), .target_buffer_resp_struct(32'b0),
         .datatable_addr(dt_addr), .datatable_wren(dt_wren), .datatable_data(dt_data), .datatable_q(dt_q));
@@ -414,7 +416,7 @@ module core_top #(
     // on (the size word is read at quit), so two flops are enough for 3 bits
     (* async_reg = "true" *) reg [2:0] save_type_s1 = 0, save_type74 = 0;
     always @(posedge clk_74a) begin save_type_s1 <= save_type_sys; save_type74 <= save_type_s1; end
-    nds_apf_host #(.FC_RAM(SHELL_CPU), .LOG_POS(4), .LOG_BYTES(LOG_BYTES), .MS_CLOCKS(MS_CLOCKS), .PASS_A(0),
+    nds_apf_host #(.FC_RAM(SHELL_CPU), .LOG_POS(4), .LOG_BYTES(LOG_BYTES), .MS_CLOCKS(MS_CLOCKS), .PASS_A(0), .SAVE_FLUSH(1),
                    .SAVE_POS(6), .SAVE_BASE_W(24'h04_0000), .DIAG_POS(DIAG != 0 ? 7 : -1)) host (
         .clk(clk_74a), .reset(rst_74), .allcomplete(dataslot_allcomplete),
         .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data),
@@ -422,6 +424,7 @@ module core_top #(
         .dt_addr(dt_addr), .dt_wren(dt_wren), .dt_data(dt_data), .dt_q(dt_q),
         .tgt_read(tgt_read), .tgt_offset(tgt_offset), .tgt_bridge(tgt_bridge), .tgt_length(tgt_length),
         .tgt_ack(tgt_ack), .tgt_done(tgt_done), .tgt_err(tgt_err),
+        .sv_dirty(sv_dirty74), .sv_hold(sv_hold), .sv_ready(sv_ready), .sv_start(sv_start), .tgt_write(tgt_write), .tgt_sv(tgt_sv),
         .f_wr(f_wr), .f_data(f_wdata), .fc_recv(fc_recv), .fc_data(fc_data74), .fc_slot(fc_slot74),
         .sizes_valid(sizes_valid), .rom_size(rom_size), .bios9_size(size9), .bios7_size(size7), .fw_size(sizefw),
         .crc9(), .crc7(), .crcfw(), .load_jumps(), .load_words(),
@@ -753,7 +756,7 @@ module core_top #(
         .cw_valid(cw_valid), .cw_addr(cw_addr), .cw_data(cw_data), .cw_he(cw_he), .cw_ack(cw_ack), .rg_wlast(ds_rg_wlast), .rg_wreq(ds_rg_wreq), .rg_waddr(ds_rg_waddr), .rg_wdata(ds_rg_wdata), .rg_wack(rg_wack),
         .rg_rreq(ds_rg_rreq), .rg_raddr(ds_rg_raddr), .rg_rack(rg_rack), .rg_rvalid(rg_rvalid), .rg_rdata(rg_rdata), .rg_wdrained(bw_empty), .rg_wfill(bw_fill), .rg_wpcnt(bw_pcnt), .rom_size(rom_size_b), .mem_dirty(MEM_DIRTY != 0),
         .wx_req(), .wx_we(), .wx_be(), .wx_addr(), .wx_wdata(), .wx_ack(1'b0), .wx_rdata(32'd0), .wx_irq(1'b0), .wx_power(), .wx_rtl_ack(), .wx_rtl_rdata(), .wx_rtl_irq(),
-        .save_info(save_info), .sv_loaded(save_loaded), .save_type(save_type_sys),
+        .save_info(save_info), .sv_loaded(save_loaded), .save_type(save_type_sys), .sv_wr(sv_wr_sys),
         .aud_valid(), .aud_pre(aud_pre), .aud_l(aud_l), .aud_r(aud_r), .snd_late(snd_late), .snd_wait_max(snd_wait_max),
         .keys(keys), .pen(pen), .pen_x(pen_x), .pen_y(pen_y),
         .rtc_valid(rtc_ok), .rtc_date(rtc_sys[63:32]), .rtc_time(rtc_sys[31:0]),
@@ -828,8 +831,19 @@ module core_top #(
             rq_save <= {bridge_wr_data[23:16], bridge_wr_data[31:24]} == SAVE_SLOT;
 `endif
     wire [15:0] rq_sid = DIAG != 0 ? rq_id : rq_save ? SAVE_SLOT : ~SAVE_SLOT;
+    // the save flush: the game's save writes as a toggle to clk_74a; once the Pocket asks for a slot itself (the
+    // quit) no new flush starts, so it cannot restart the ring under the Pocket's own read
+    wire sv_wr_sys;
+    reg sv_tgl = 1'b0;
+    always @(posedge clk_sys) if (sv_wr_sys) sv_tgl <= !sv_tgl;
+    (* async_reg = "true" *) reg [2:0] sv_tgl74 = 3'b0;
+    always @(posedge clk_74a) begin
+        sv_tgl74 <= {sv_tgl74[1:0], sv_tgl};
+        if (rq) sv_hold <= 1'b1;
+    end
+    assign sv_dirty74 = sv_tgl74[2] ^ sv_tgl74[1];
     nds_save_read #(.BASE_W(24'h04_0000), .TWO(DIAG != 0), .SLOT_ID(SAVE_SLOT)) save_read (.clk(clk_74a), .reset(rst_74),
-        .rq(rq), .rq_id(rq_sid), .rq_ack(rq_ack), .words(save_bytes[20:2]),
+        .rq(rq), .rq_id(rq_sid), .rq_ack(rq_ack), .fl(sv_start), .ready(sv_ready), .words(save_bytes[20:2]),
         .bridge_rd(bridge_rd), .bridge_addr(bridge_addr), .selected(save_sel), .bridge_data(save_rd),
         .runs(), .errors(),
         .clk_bus(clk_bus), .reset_bus(rst_bus), .m_valid(c_valid[6]), .m_addr(c_addr[167:144]),

@@ -198,6 +198,7 @@ module nds_top #(
     input  logic [7:0]  save_info,      // the shell's save types for the boot program (docs/saves.md), static
     input  logic [20:0] sv_loaded,      // bytes of the loaded save file, static
     output logic [2:0]  save_type,      // BOOTCTL[6:4], the boot program's save type (static after boot)
+    output logic        sv_wr,          // one clock per word the cart writes to its save memory (the shell's save flush)
     // the WiFi block's bus, ARM7 0x04800000+: requests out always; with WIFI = 2 the
     // answer (wx_ack any later cycle, wx_rdata) and IRQ pulses (wx_irq, the ARM7's IF
     // bit 24) come in; with WIFI = 1 nds_wifi's answers go out on wx_rtl_* (lockstep checks)
@@ -962,6 +963,7 @@ module nds_top #(
     logic [3:0]  sv_be;
     logic [31:0] sv_wdata, sv_rdata;
     assign save_type = bootctl[6:4];
+    assign sv_wr = sv_req && sv_we && sv_ack;
     nds_cart #(.QFE((RAM_MOVE & 2) != 0)) u_cart (.clk, .rst, .tick, .owner7(exmem_o7), .raw(bootctl[0]), .ir(bootctl[1]), .dsi(bootctl[7]),
         .save_type(bootctl[6:4]), .sv_loaded, .rom_size,
         .io_req(cart_req), .io_cpu, .io_we, .io_be, .io_reg(cart_reg), .io_wdata, .io_rdata(cart_rdata),
