@@ -178,6 +178,15 @@ def main():
     shutil.copyfile(ROOT / 'rtl/serv/LICENSE', notices / 'SERV-LICENSE.txt')
     shutil.copyfile(ROOT / 'LICENSE', notices / 'LICENSE.txt')
     (notices / 'NOTICE.txt').write_text(NOTICE)
+    # the boot ROM slot's file (ID 12): the boot ROM in 8 KiB, then the shell CPU's firmware in 4 KiB
+    # (as sim/pocket_ds/run.py loads it; tools/ds/package_release.py takes it from here)
+    boot = (ROOT / 'sw/boot/bootrom.bin').read_bytes()
+    scpu = (ROOT / 'sw/scpu/cache.bin').read_bytes()
+    if len(boot) > 8192 or len(scpu) > 4096:
+        sys.exit('boot ROM or shell firmware too large for nds_boot.bin')
+    assets = sd / 'Assets' / PLATFORM / CORE
+    assets.mkdir(parents=True)
+    (assets / 'nds_boot.bin').write_bytes(boot + bytes(8192 - len(boot)) + scpu + bytes(4096 - len(scpu)))
     platforms = sd / 'Platforms'
     platforms.mkdir()
     (platforms / f'{PLATFORM}.json').write_text(json.dumps({'platform': {
