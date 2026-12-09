@@ -1,5 +1,5 @@
-# Builds the core with Quartus on GitHub Actions: scripts/build_ds.sh in
-# Altera's Quartus image, one job per fitter seed. The seeds (with the
+# Builds the core on GitHub Actions: scripts/build_ds.sh with Quartus Prime
+# Lite 25.1 (installed once, then cached), one job per fitter seed. The seeds (with the
 # script's setting letters) are the lines of .github/build-seeds.
 # The log ends with the result, the resource summary and the worst paths,
 # so a build can be read without downloading its artifacts.
@@ -29,7 +29,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  QUARTUS_IMAGE: alterafpga/quartus-std:25.1std-cyclonev
+  # Quartus Prime Lite 25.1 (BUILDING.md), installed from Altera's download and cached
+  Q_VER: 25.1std.0.1129
+  Q_URL: https://downloads.intel.com/akdlm/software/acdsinst/25.1std/1129/ib_installers
+  RUN_IMAGE: ubuntu:22.04
 
 jobs:
   seeds:
@@ -57,37 +60,45 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: false
-      - name: Free disk space for the Quartus image
+      - name: Restore Quartus
+        id: qcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/quartus
+          key: quartus-lite-${{ env.Q_VER }}-cyclonev-v1
+      - name: Install Quartus Lite
+        if: steps.qcache.outputs.cache-hit != 'true'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          docker image prune -af > /dev/null
-          df -h /
-      - name: Pull Quartus
-        run: docker pull -q "$QUARTUS_IMAGE"
+          mkdir -p ~/qdl ~/quartus && cd ~/qdl
+          curl -fL --retry 4 -o QuartusLiteSetup-$Q_VER-linux.run "$Q_URL/QuartusLiteSetup-$Q_VER-linux.run"
+          curl -fL --retry 4 -o cyclonev-$Q_VER.qdz "$Q_URL/cyclonev-$Q_VER.qdz"
+          ls -l; chmod +x QuartusLiteSetup-$Q_VER-linux.run
+          docker run --rm -v ~/qdl:/dl -v ~/quartus:/opt/quartus "$RUN_IMAGE" bash -c \
+            "cd /dl && ./QuartusLiteSetup-$Q_VER-linux.run --mode unattended --unattendedmodeui none --accept_eula 1 --installdir /opt/quartus"
+          sudo chown -R "$(id -u)" ~/quartus
+          rm -rf ~/qdl ~/quartus/questa* ~/quartus/riscfree ~/quartus/uninstall ~/quartus/logs
+          ls ~/quartus; du -sh ~/quartus; ls ~/quartus/quartus/bin/quartus_map
+      - name: Save Quartus
+        if: steps.qcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/quartus
+          key: quartus-lite-${{ env.Q_VER }}-cyclonev-v1
       - name: Build (seed ${{ matrix.seed }})
         run: |
           cat > ci_build.sh <<'SH'
           set -e
-          q=$(find / -xdev -type f -name quartus_map -path '*/quartus/bin/*' 2>/dev/null | head -1)
-          [ -n "$q" ] || q=$(find / -xdev -type f -name quartus_map 2>/dev/null | head -1)
-          [ -n "$q" ] || { echo "no quartus_map in the image"; exit 2; }
-          export PATH="$(dirname "$q"):$PATH"
-          if ! command -v python3 > /dev/null; then
-            (apt-get update -qq && apt-get install -y -qq python3) > /dev/null 2>&1 \
-              || dnf -y -q install python3 > /dev/null 2>&1 \
-              || microdnf -y install python3 > /dev/null 2>&1 \
-              || { echo "no python3 in the image and none could be installed"; exit 2; }
-          fi
-          cat /etc/os-release | head -2
+          export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+          (apt-get update -qq && apt-get install -y -qq python3 libglib2.0-0 > /dev/null)
+          export PATH=/opt/quartus/quartus/bin:$PATH
           python3 --version
           quartus_map --version
           nproc
-          git config --global --add safe.directory /work 2> /dev/null || true
           scripts/build_ds.sh build/ds "$SEED"
           SH
           set +e
-          docker run --rm --user 0 --entrypoint bash -e SEED='${{ matrix.seed }}' \
-            -v "$PWD":/work -w /work "$QUARTUS_IMAGE" ci_build.sh
+          docker run --rm -e SEED='${{ matrix.seed }}' -v ~/quartus:/opt/quartus:ro \
+            -v "$PWD":/work -w /work "$RUN_IMAGE" bash ci_build.sh
           echo "rc=$?" | tee build.rc
           sudo chown -R "$(id -u)" build 2> /dev/null || true
       - name: Result
