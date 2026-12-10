@@ -54,14 +54,15 @@ static s32 x100(u32 t1, u32 t2, u32 n1, u32 n2)
 // to the PSRAM write path moves (and three that must stay), kept for the
 // table screen_table() prints. Values are cyc_per_access_x100, as in the csv.
 static struct { const char* test; const char* region; const char* op; int width; const char* label; s32 v; bool set; } s_scr[] = {
+	{ "evict", "main_c1b1",      "ldr_str4", 32, "dirty line     4 w",  },
+	{ "evict", "main_c1b1",      "ldr_str8", 32, "dirty line     8 w",  },
 	{ "store", "main_c0b0_seq",  "str",      32, "store nocache  str",  },
 	{ "store", "main_c0b0_seq",  "strb",      8, "store nocache  strb", },
 	{ "store", "main_c0b0_seq",  "stm8",     32, "store nocache  stm8", },
 	{ "store", "main_c0b1_seq",  "stm8",     32, "store wbuf     stm8", },
 	{ "store", "main_c1b1_miss", "str",      32, "store miss     str",  },
 	{ "store", "main_c1b1_miss", "stm8",     32, "store miss     stm8", },
-	{ "store", "main_c1b0_miss", "stm8",     32, "store miss b0  stm8", },
-	{ "raw",   "main_c0b0_s32",  "str_ldr",  32, "str+ldr nocache",     },
+		{ "raw",   "main_c0b0_s32",  "str_ldr",  32, "str+ldr nocache",     },
 	{ "dma",   "main_to_main",   "dma3_imm", 32, "dma main>main  32",   },
 	{ "dma",   "main_to_main",   "dma3_imm", 16, "dma main>main  16",   },
 	{ "dma",   "vram_to_main",   "dma3_imm", 32, "dma vram>main  32",   },
@@ -196,6 +197,15 @@ static void fill_raw_tests(void)
 		row("fill", "main_c1b1", 32, fname[k], 0, 1, t1, t2);
 	}
 	mt_cfg_restore();
+#ifdef HWREF_SCREEN
+	// evict: a line loaded and made dirty, 1024 against 256 new lines after a
+	// flush; the 4 KiB cache holds 128, so the difference is 768 lines that
+	// each write a dirty line back (4 or 8 words). cyc_per_access is per line.
+	mt_cfg_set(s_rmain, 1, 1);
+	kern_row("evict", "main_c1b1", "ldr_str4", 32, g_k_dirty[0], (u32)s_main, 64, true);
+	kern_row("evict", "main_c1b1", "ldr_str8", 32, g_k_dirty[1], (u32)s_main, 64, true);
+	mt_cfg_restore();
+#endif
 	// raw: STR then LDR of the same word, 64 pairs (stride 32) per iteration;
 	// cyc_per_access is per pair.
 	static const struct { const char* region; int cb; } rr[] = {

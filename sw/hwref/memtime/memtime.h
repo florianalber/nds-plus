@@ -13,6 +13,9 @@ enum { KM_SEQ, KM_S32, KM_ADV32, KM_FIX, KM_COUNT };
 enum { OP_LDR, OP_LDRH, OP_LDRB, OP_LDM, OP_STR, OP_STRH, OP_STRB, OP_STM, OP_COUNT };
 extern const KFn g_kern[OP_COUNT][KM_COUNT];   // NULL where not built
 extern const KFn g_k_raw;      // STR then LDR of the same word, stride 32 (per pair)
+#ifdef HWREF_SCREEN
+extern const KFn g_k_dirty[2]; // LDR then STR per line, stride 32: first half dirty, both halves dirty
+#endif
 extern const KFn g_k_nop64;    // 64 NOPs per iteration (loop calibration)
 extern const KFn g_k_fill[4];  // single shots: w0, w7, w0+w1, w0+w7
 #define PER_ITER(op) (((op) == OP_LDM || (op) == OP_STM) ? 16 : 64)
