@@ -20,6 +20,10 @@
 //     during the vertical blank: 192 short lines of 1,400 clocks (350 pixel
 //     clocks) from DS line 195, then the pad line, ending inside DS line 259. A two-line ring is
 //     fetched one line ahead with 16-byte reads.
+//     Core Setting "Screen Gap" (gap; unrotated only: APF has 8 scaler slots), slot 7, 256 x 474: 90 black lines
+//     (about the DS's hinge) go out between the screens, before the bottom screen's. The 283 lines after the top
+//     screen then are 1,052 clocks each (263 pixel clocks: HS, 3 clocks, 256 pixels, the slot word, 2 clocks; APF
+//     asks for 1 clock either side of DE), ending 544 clocks before the next frame's VS in DS line 2.
 //   top only / bottom only, slot 1, 256 x 192: that screen alone, live.
 // The top screen is engine A if POWCNT1 bit 15 is set, else engine B
 // (taken at DS line 0). In touch mode the cursor is drawn into the bottom
@@ -41,6 +45,7 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
     input wire [1:0] layout_in,
     input wire [1:0] rotation,              // Core Setting "Rotation": 0 off, 1 left, 2 right (scaler slots 2/3
                                             // stacked, 4/5 one screen: package.py's rotated video.json modes)
+    input wire gap,                         // Core Setting "Screen Gap": stacked and unrotated only (slot 7)
     input wire fill,                        // Core Setting "Aspect Ratio": Fill Screen, single-screen layouts only
                                             // (slot 6, 10:9); stacked and rotated layouts keep their slots
     input wire touch, pen,
@@ -74,11 +79,12 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
     reg [8:0] dl = 0;
     reg top_a = 0;                          // engine A is the top screen at line 0 (NDS_SWAP_LINE0_MUT: the frame's)
     reg [1:0] gen_layout = 0;
+    reg gap_g = 0, gap_l = 0;               // the gap for the frame being drawn / going out (as gen_layout / layout)
     always @(posedge clk) begin
         if (line_start) begin hc <= 0; dl <= vcount; end
         else if (hc != 13'h1FFF) hc <= hc + 1'b1;
-        if (line_start && vcount == 0) begin gen_layout <= layout_in; top_a <= swap; end
-        if (line_start && vcount == 2) layout <= gen_layout;
+        if (line_start && vcount == 0) begin gen_layout <= layout_in; top_a <= swap; gap_g <= gap && layout_in == 0 && rotation == 0; end
+        if (line_start && vcount == 2) begin layout <= gen_layout; gap_l <= gap_g; end
         if (reset) begin hc <= 0; dl <= 0; end
     end
     assign frame_pulse = line_start && vcount == 0;
@@ -172,7 +178,8 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
     reg fetching = 0;
     reg obuf = 0;
     reg [7:0] k = 0;
-    reg [11:0] lc = 0;                      // clk_sys clocks into a short line (0..1399)
+    reg [11:0] lc = 0;                      // clk_sys clocks into a short line (0..1399; with the gap 0..1051)
+    reg [6:0] gl = 0;                       // gap lines left before the bottom screen's
     wire buf_start = obuf && lc == 0;
     assign r_addr = {BUF_W[23:15], f_line, fq, 2'b00};
     always @(posedge clk) begin
@@ -186,20 +193,21 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
             end
         end
         if (reset) begin fetching <= 0; r_req <= 0; ready_line <= 8'hFF; end
-        else if ((layout == 0 && line_start && vcount == 9'd194) || (buf_start && k < 8'd191)) begin
+        else if ((layout == 0 && line_start && vcount == 9'd194) || (buf_start && gl == 0 && k < 8'd191)) begin
             // line 0 before the bottom half starts, then line k+1 while line k shows
             f_line <= buf_start ? k + 1'b1 : 8'd0; fq <= 0; fw <= 0; fetching <= 1;
             r_req <= 1;
         end
-        if (buf_start && k != 8'd192 && (fetching || ready_line != k)) underruns <= underruns + 1'b1;
+        if (buf_start && gl == 0 && k != 8'd192 && (fetching || ready_line != k)) underruns <= underruns + 1'b1;
     end
     always @(posedge clk) begin
         if (reset) begin obuf <= 0; k <= 0; lc <= 0; end
-        else if (layout == 0 && line_start && vcount == 9'd195) begin obuf <= 1; k <= 0; lc <= 0; end
+        else if (layout == 0 && line_start && vcount == 9'd195) begin obuf <= 1; k <= 0; lc <= 0; gl <= gap_l ? 7'd90 : 7'd0; end
         else if (obuf) begin
-            if (lc == 12'd1399) begin
+            if (lc == (gap_l ? 12'd1051 : 12'd1399)) begin
                 lc <= 0;
-                if (k == 8'd192) obuf <= 0; else k <= k + 1'b1;                // 192: the pad line
+                if (gl != 0) gl <= gl - 1'b1;                                  // a gap line
+                else if (k == 8'd192) obuf <= 0; else k <= k + 1'b1;           // 192: the pad line
             end else lc <= lc + 1'b1;
         end
     end
@@ -211,8 +219,8 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
     wire live_line = dl >= 3 && dl <= 194;
     wire [7:0] m = dl[7:0] - 8'd3;
     // the pixel counters' subtractions, two bits wider: their top bits are the 256-pixel DE windows
-    // (lc 240..1263, hc 400..1423), so no compares
-    wire [9:0] buf_d = lc[11:2] - 10'd60;
+    // (lc 240..1263, with the gap's short lines 16..1039; hc 400..1423), so no compares
+    wire [9:0] buf_d = lc[11:2] - (gap_l ? 10'd4 : 10'd60);
     wire [10:0] live_d = hc[12:2] - 11'd100;
 `ifdef NDS_VIDEO_WIN_MUT
     wire hc_win = live_d[9:8] == 2'd0;                  // (mutant: one window bit dropped)
@@ -235,7 +243,7 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
     wire de0 = buf_de || live_de || lead_de || pad_de;
     wire hs0 = (obuf && lc < 4) || (lead_line ? hc >= 16 && hc < 20 : hc < 4 && (layout != 0 || live_line));
     wire vs0 = lead_line && hc < 4;
-    wire slot0 = (obuf && lc >= 1264 && lc < 1268) || ((live_line || lead_line || pad_line) && hc >= 1424 && hc < 1428);
+    wire slot0 = (obuf && buf_d == 10'd256) || ((live_line || lead_line || pad_line) && hc >= 1424 && hc < 1428);
     reg [31:0] ring_q = 0;
     reg [17:0] live_q = 0;
     reg de1 = 0, hs1 = 0, vs1 = 0, slot1 = 0, buf1 = 0, buf1s = 0, half1 = 0, lead1 = 0;
@@ -244,12 +252,12 @@ module nds_video #(parameter [23:0] BUF_W = 24'h38_0000) (
     // 2 (left) and 3 (right), one screen 4 (left) and 5 (right); Fill Screen, one screen unrotated: 6 (the maintainer,
     // 2026-11-14: two stacked screens can't fill the Pocket, so stacked stays Original)
     wire [2:0] slot_n = rotation == 2'd1 ? (one ? 3'd4 : 3'd2) : rotation == 2'd2 ? (one ? 3'd5 : 3'd3) :
-                        fill && one ? 3'd6 : {2'b00, one};
+                        fill && one ? 3'd6 : gap_l && !one ? 3'd7 : {2'b00, one};
     always @(posedge clk) begin
         ring_q <= ring[{k[0], buf_x[7:1]}];
         live_q <= live[{m[1:0], live_x[7:0]}];
         de1 <= de0; hs1 <= hs0; vs1 <= vs0; slot1 <= slot0; buf1 <= buf_de; buf1s <= obuf; half1 <= buf_x[0];
-        lead1 <= lead_de || pad_de || (buf_de && k == 8'd192);
+        lead1 <= lead_de || pad_de || (buf_de && (k == 8'd192 || gl != 0));
         if (ph) begin
             de <= de1; hs <= hs1; vs <= vs1;
             if (de1) begin

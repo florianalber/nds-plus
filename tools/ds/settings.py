@@ -47,6 +47,10 @@ SETTINGS = [
     # two Fill twins don't fit)
     ('Fill Single Screen', 15, 0x5000_002C, 0, 1, 0, [
         (0, 'Off'), (1, 'On')]),
+    # Screen Gap: the stacked layout (unrotated) with 90 black lines between the screens, about the DS's hinge, for
+    # games that play across both screens; video.json mode 7 (nds_video gap)
+    ('Screen Gap', 18, 0x5000_0030, 20, 1, 0, [
+        (0, 'Off'), (1, 'On')]),
     # the maintainer 2026-11-27: "Screen Toggle" and "Cursor Toggle", named for what they toggle, options Off or the combo (ids, values and
     # defaults unchanged, so saved choices carry over; 0 = the combo on). Screen Toggle 2 bits since 2026-11-27
     # (nds_controls toggle): L3, a docked controller's left stick button, cycles the layouts forward (R3 stays the
@@ -68,12 +72,12 @@ SETTINGS = [
 ] + [(f'Touch: {b} Button', vid, addr, bit, 3, dv, GESTURES)
      for b, vid, addr, bit, dv in [('A', 11, 0x5000_001C, 6, 1), ('B', 12, 0x5000_0020, 9, 0),
                                    ('X', 13, 0x5000_0024, 12, 0), ('Y', 14, 0x5000_0028, 15, 0)]]
-PACKET_BITS = 20
+PACKET_BITS = 21
 MAX_LABEL = 19   # 18 until "Touch: Cursor Speed" (2026-11-06); the menu showed 19 in #217
 # RTL names of settings renamed in the menu, so the header's localparams stay put
 TAGS = {f'Touch: {b} Button': f'{b}_IN_TOUCH_MODE' for b in 'ABXY'} | {'Touch: Cursor Speed': 'CURSOR_SPEED',
         'Screen Toggle': 'SELECT_LR', 'Cursor Toggle': 'SELECT_ABXY', 'Fill Single Screen': 'ASPECT_RATIO'}
-CHECKS = {15}    # APF 'check' variables (ids): Fill Single Screen
+CHECKS = {15, 18}    # APF 'check' variables (ids): Fill Single Screen, Screen Gap
 
 
 def interact_variables():

@@ -244,6 +244,8 @@ module tb_ds_pocket;
             if ($value$plusargs("rotation=%d", rot)) write_reg(32'h5000_0010, rot);
             // +aspect=N: the Core Setting "Aspect Ratio" (0 Original, 1 Fill Screen: slot 6 stacked, 7 one screen)
             if ($value$plusargs("aspect=%d", rot)) write_reg(32'h5000_002C, rot);
+            // +gap=1: the Core Setting "Screen Gap" (slot 7: 90 black lines between the stacked screens)
+            if ($value$plusargs("gap=%d", rot)) write_reg(32'h5000_0030, rot);
             // +gest_a/b/x/y=N: the Core Settings "A/B/X/Y in Touch Mode" (tools/ds/settings.py)
             if ($value$plusargs("gest_a=%d", rot)) write_reg(32'h5000_001C, rot);
             if ($value$plusargs("gest_b=%d", rot)) write_reg(32'h5000_0020, rot);
@@ -278,7 +280,7 @@ module tb_ds_pocket;
     end
 
     // ---------------- video: frames to PPM ----------------
-    reg [23:0] frame [0:384*256-1];
+    reg [23:0] frame [0:474*256-1];
     integer v_x = 0, v_y = 0, v_frames = 0, v_errors = 0, nshot = 0;
     // DS lines the display missed (core_top's stat_late: nds_disp skipped a line's BG job, a pulse per line)
     integer late2d = 0, late2d_seen = 0;
@@ -384,7 +386,8 @@ module tb_ds_pocket;
                 // an even number of DE lines (the dropped one included), else
                 // the scaler leaves part of a top row unwritten (openfpga-PlayStation
                 // EVEN_LINES); the picture is 384 or 192 lines and a pad line
-                if (v_y != 385 && v_y != 193) begin v_errors++; if (v_errors < 5) $display("ERROR video: %0d DE lines in a frame", v_y + 1); end
+                // (with the Screen Gap 90 more: 474 and the pad line)
+                if (v_y != 385 && v_y != 193 && !(v_y == 475 && v_slot == 7)) begin v_errors++; if (v_errors < 5) $display("ERROR video: %0d DE lines in a frame", v_y + 1); end
                 if (have_shots && !stop_serving) write_ppm(v_y - 1);   // (none during the quit read-backs)
                 v_frames++;
                 $display("[%0t] video frame %0d: %0d lines; DS frames %0d, retired 9:%0d 7:%0d, pc 9:%h 7:%h, cache fetches %0d",
@@ -406,7 +409,7 @@ module tb_ds_pocket;
             drop1 = 1;
         end
         if (video_de) begin
-            if (v_y < 384) frame[v_y * 256 + v_x] = video_rgb;
+            if (v_y < 474) frame[v_y * 256 + v_x] = video_rgb;
             v_x = v_x + 1;
         end else if (de_d) begin
             if (v_x != 256) begin v_errors++; if (v_errors < 5) $display("ERROR video: %0d pixels in a line", v_x); end

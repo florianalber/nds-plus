@@ -95,6 +95,7 @@ Under **Core Settings** in the Pocket menu. Defaults are in bold.
 | --- | --- | --- |
 | Screen Rotation | **Off**, Left, Right | Turns the picture for games played with the DS held like a book |
 | Fill Single Screen | Checkbox, **off** | Top-only and bottom-only layouts fill the Pocket's whole screen |
+| Screen Gap | Checkbox, **off** | The stacked layout (not rotated) with a black gap between the screens, about as wide as the DS's hinge, for games that play across both screens |
 | Screen Toggle | Off, **SELECT + L/R** | The layout combos above; Off sends L and R to the game with Select |
 | Cursor Toggle | Off, **SELECT + A/B/X/Y** | The touch mode combo; Off sends the buttons to the game with Select |
 | Touch: Cursor Speed | Slow, **Normal**, Fast | How fast the D-pad moves the touch cursor (1, 3 or 6 pixels a frame) |
