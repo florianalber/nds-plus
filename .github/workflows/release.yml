@@ -1,0 +1,87 @@
+# Publishes an NDS Plus release: builds the seeds of .github/build-seeds (the
+# Build workflow), takes the passing build with the most timing slack, makes
+# the public zip with tools/ds/package_release.py, tags vX.Y.Z on the built
+# commit and creates the GitHub release. The release notes are the
+# "## vX.Y.Z" section of CHANGELOG.md; without one the run stops before it builds.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, like 0.1.0 (CHANGELOG.md needs a section for it)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Check the version, the branch and the notes
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must look like 0.1.0"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "releases are made from main, not $GITHUB_REF"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then echo "tag v$VERSION exists"; exit 1; fi
+          awk -v h="## v$VERSION" '$0 == h { found = 1; next } found && /^## / { exit } found { print }' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no section for v$VERSION"; exit 1; }
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes.md
+
+  build:
+    needs: notes
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: [notes, build]
+    # a failed seed fails the Build workflow; one passing seed is enough
+    if: ${{ !cancelled() && needs.notes.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-input-*
+          path: in
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
+      - name: Pick the build and package it
+        id: pack
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil > /dev/null
+          best=$(python3 tools/ds/pick_release_build.py in)
+          echo "using $best"; cat "$best/result.txt"
+          python3 tools/ds/package_release.py "$best/package" --result "$best/result.txt" --version "$VERSION" --output dist
+          cat dist/release-report.json
+          { echo; echo "Build: commit \`$GITHUB_SHA\`, fitter seed \`$(basename "$best" | sed 's/^release-input-//')\`. $(grep -m1 '^RESULT' "$best/result.txt" | sed 's/^RESULT ds [^:]*: //')"; } >> notes/notes.md
+      - name: Create the release
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "NDS Plus v$VERSION" --notes-file notes/notes.md \
+            dist/*.zip dist/*.zip.sha256 dist/release-report.json

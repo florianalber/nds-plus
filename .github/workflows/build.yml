@@ -20,12 +20,13 @@ on:
       - '.github/workflows/build.yml'
       - '.github/build-seeds'
   workflow_dispatch:
+  workflow_call:   # the Release workflow builds the same seeds
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -119,6 +120,15 @@ jobs:
         with:
           name: package-${{ matrix.seed }}
           path: build/ds/package/*.zip
+          if-no-files-found: ignore
+      # what tools/ds/package_release.py takes: the package folder and the result line (the Release workflow)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-input-${{ matrix.seed }}
+          path: |
+            build/ds/package/SD
+            build/ds/result.txt
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
