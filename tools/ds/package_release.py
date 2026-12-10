@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Turn a packaged DS build into the public release zip (docs/public-release.md).
+"""Turn a packaged DS build into the public NDS Plus release zip.
+
+NDS Plus is a fork of GuardianSoul/openfpga-NintendoDS. It ships under its own
+core id, so it installs next to the original core and shares its BIOS, game
+and save folders (platform nds).
 
 Takes the package folder that scripts/build_ds.sh writes with
 tools/ds/package.py (only when timing passed) and makes
-GuardianSoul.NintendoDS_<version>_<date>.zip, Analogue's recommended name,
-the way openfpga-PlayStation's scripts/package_release.py does for the PlayStation core:
+florianalber.NDSPlus_<version>_<date>.zip, Analogue's recommended name:
 
-- the core is renamed to GuardianSoul.NintendoDS on platform nds, with the
+- the core is renamed to florianalber.NDSPlus on platform nds, with the
   public metadata and info text;
-- the boot ROM moves to Assets/nds/GuardianSoul.NintendoDS/;
+- the boot ROM moves to Assets/nds/florianalber.NDSPlus/;
 - the platform, its image, the core icon, the GPL-3 text and every licence
   the bitstream needs go in.
 
 It refuses a build whose result.txt doesn't say timing PASS, a diagnostics
-core, a missing save or boot ROM slot, or any workspace name left in the
-package, binaries included. Before uploading, run tools/ds/check_release_assets.py
-on the zip and the source tarball: it also reads the archives' metadata. Workspace test builds keep their own names (tools/ds/package.py).
+core, a missing save or boot ROM slot, or a build machine's path left in the
+package, binaries included. Test builds keep the original core's id
+(tools/ds/package.py). The Release workflow (.github/workflows/release.yml) runs this.
 
-  python3 tools/ds/package_release.py build/ds/package --result build/ds/result.txt --version 0.5.0-rc1
+  python3 tools/ds/package_release.py build/ds/package --result build/ds/result.txt --version 0.1.0
 """
 import argparse
 import datetime
@@ -33,12 +36,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pocket_image  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-AUTHOR = 'GuardianSoul'
-SHORTNAME = 'NintendoDS'
+AUTHOR = 'florianalber'
+SHORTNAME = 'NDSPlus'
 CORE = f'{AUTHOR}.{SHORTNAME}'
-REPO = f'https://github.com/{AUTHOR}/openfpga-NintendoDS'
+REPO = 'https://github.com/florianalber/nds-plus'
+UPSTREAM = 'https://github.com/GuardianSoul/openfpga-NintendoDS'
 PLATFORM = 'nds'
-SOURCE_CORES = ('GuardianSoul.NintendoDS', CORE)        # the workspace packager's core id (and its named builds, GuardianSoul.NintendoDSPlayRC1), and the public one
+SOURCE_CORES = ('GuardianSoul.NintendoDS', CORE)        # tools/ds/package.py's core id, and the public one
 SOURCE_PLATFORMS = ('ds', PLATFORM)
 LICENSES = (                               # (source, name in the core's licenses folder)
     (ROOT/'licenses/MIT.txt', 'MIT.txt'),
@@ -46,22 +50,28 @@ LICENSES = (                               # (source, name in the core's license
     (ROOT/'rtl/apf/MIRLO64-NOTICE.txt', 'MIRLO64-NOTICE.txt'),
     (ROOT/'rtl/serv/LICENSE', 'SERV-LICENSE.txt'),
     (ROOT/'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'),
+    (ROOT/'CHANGELOG.md', 'CHANGELOG.md'),
 )
 # One line per paragraph: the Pocket wraps info.txt itself.
-INFO = """Nintendo DS core for Analogue Pocket by {author}.
+INFO = """NDS Plus {version}: a Nintendo DS core for Analogue Pocket. A fork of GuardianSoul's Nintendo DS core ({upstream}), modified by {author}. Not the original core: report problems with NDS Plus at {repo}.
 
 You need your own DS BIOS and firmware (bios9.bin, bios7.bin and firmware.bin in Assets/nds/common) and your own .nds games, in the same folder. Games start directly, without the DS menu.
 
-Saves go to Saves/nds/common when you quit through the Pocket menu, so quit before turning the Pocket off.
+Saves go to Saves/nds/common about a second after the game saves, and again when you quit through the Pocket menu.
 
 Select + L or R changes the screen layout. Select + A, B, X or Y turns touch mode on or off; in touch mode the D-Pad moves the cursor and A touches. Core Settings change this.
 
 Setup, controls and source: {repo}. The core is GPL-3.0-or-later; see the licenses folder.
 """
 PLATFORM_JSON = {'platform': {'category': 'Handheld', 'name': 'Nintendo DS', 'year': 2004, 'manufacturer': 'Nintendo'}}
-# workspace author names (none left in the public tree) and private paths
-PRIVATE = re.compile('|'.join([*(re.escape(c.split('.')[0]) for c in SOURCE_CORES if not c.startswith(AUTHOR)),
-                               r'/(?:home|run/media|tmp)/']), re.I)
+# a build machine's paths
+PRIVATE = re.compile(r'/(?:home|run/media|tmp)/', re.I)
+
+
+def package_notice():
+    sys.path.insert(0, str(ROOT/'tools/ds'))
+    import package
+    return package.NOTICE
 
 
 def main():
@@ -100,15 +110,23 @@ def main():
 
     meta = load('core.json')
     # APF caps core.json descriptions at 63 characters.
+    description = 'Nintendo DS. Fork of GuardianSoul.NintendoDS: safer saves'
+    assert len(description) <= 63
     meta['core']['metadata'].update(platform_ids=[PLATFORM], shortname=SHORTNAME,
-        description='A Nintendo DS core for the Analogue Pocket', author=AUTHOR, url=REPO,
+        description=description, author=AUTHOR, url=REPO,
         version=args.version, date_release=args.date)
     write('core.json', meta)
-    (core/'info.txt').write_text(INFO.format(author=AUTHOR, repo=REPO))
+    (core/'info.txt').write_text(INFO.format(author=AUTHOR, repo=REPO, upstream=UPSTREAM, version=args.version))
 
     shutil.copyfile(ROOT/'LICENSE', core/'LICENSE.txt')
     notices = core/'licenses'; shutil.rmtree(notices, ignore_errors=True); notices.mkdir()
     for source, name in LICENSES: shutil.copyfile(source, notices/name)
+    # package.py's notice names the original source; the fork's notice goes first
+    (notices/'NOTICE.txt').write_text(
+        f'NDS Plus {args.version} ({args.date}) is a modified version of the Nintendo DS core for Analogue Pocket\n'
+        f'by GuardianSoul ({UPSTREAM}), changed by {AUTHOR}.\n'
+        f'The changes are listed in CHANGELOG.md; the complete corresponding source is at\n{REPO} (tag v{args.version}).\n\n'
+        + package_notice())
     (core/'icon.bin').write_bytes(pocket_image.encode(ROOT/'support/pocket-art/core-icon.png', (36, 36)))
 
     (sd/'Platforms/_images').mkdir(parents=True)
@@ -134,6 +152,7 @@ def main():
         version=args.version, date=args.date, source_package=str(package),
         fit_result=[l for l in result.splitlines() if l.startswith('RESULT')],
         rbf_r_sha256=digest(core/'bitstream.rbf_r'), zip=archive_path.name, zip_sha256=digest(archive_path)), indent=2)+'\n')
+    (out/(archive_path.name+'.sha256')).write_text(f'{digest(archive_path)}  {archive_path.name}\n')
     print(archive_path)
 
 

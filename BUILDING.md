@@ -17,7 +17,7 @@
 ## Get the source
 
 ```bash
-git clone --recurse-submodules https://github.com/GuardianSoul/openfpga-NintendoDS.git
+git clone --recurse-submodules https://github.com/florianalber/nds-plus.git
 ```
 
 For an existing checkout, run `git submodule update --init`. The only

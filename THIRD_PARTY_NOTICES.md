@@ -10,6 +10,16 @@ in `scripts/build_ds.sh`, which also reads `rtl/apf/pocket.tcl` and
 `rtl/apf/apf_constraints.sdc`, plus the boot program and the shell CPU's
 firmware that the core loads at start.
 
+## NDS Plus
+
+NDS Plus is a modified version of the Nintendo DS core for Analogue Pocket by
+GuardianSoul ([GuardianSoul/openfpga-NintendoDS](https://github.com/GuardianSoul/openfpga-NintendoDS),
+GPL-3.0-or-later), forked at version 0.5.5 (commit 4995b7c) in December 2026
+by florianalber. The changes are GPL-3.0-or-later (MIT in files whose header
+says MIT) and are listed in [CHANGELOG.md](CHANGELOG.md) and in the git
+history. "This project" and "the core" below mean the original core and, with
+it, the fork.
+
 ## In the bitstream
 
 ### Analogue Pocket Framework (APF)

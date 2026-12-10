@@ -1,22 +1,56 @@
-# Nintendo DS core for Analogue Pocket
+# NDS Plus for Analogue Pocket
 
-An experimental FPGA core that runs Nintendo DS games on the Analogue Pocket. The DS
+[![Latest Release](https://img.shields.io/github/v/release/florianalber/nds-plus?label=latest)](https://github.com/florianalber/nds-plus/releases/latest)
+[![Build](https://github.com/florianalber/nds-plus/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/florianalber/nds-plus/actions/workflows/build.yml)
+
+NDS Plus is a fork of GuardianSoul's
+[Nintendo DS core for Analogue Pocket](https://github.com/GuardianSoul/openfpga-NintendoDS),
+an experimental FPGA core that runs Nintendo DS games on the Pocket. The DS
 itself (both CPUs, the memory system, the 2D and 3D engines, sound and the
-other hardware) was written from scratch for this core, against
-[measurements of a real DS](TIMING.md).
+other hardware) is GuardianSoul's work, written from scratch against
+[measurements of a real DS](TIMING.md). If you like the core, support its
+author:
 
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/guardiansoul7)
+[![Support GuardianSoul on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/guardiansoul7)
 
-> **Status (0.5.5, 2026-12-01): experimental.** Many games boot and play,
-> with sound and saves, but the core has fundamental speed limits: its 3D
-> geometry engine is still about 1.7 times slower than a DS's in busy scenes, so 3D-heavy games
-> can slow down or show missing lines, and some 3D effects are switched
-> off to fit the chip. See [Pocket limitations](#pocket-limitations) and
-> [Known issues](#known-issues) before you try it.
+NDS Plus is based on version 0.5.5 of the original and changes a few things
+around it:
+
+| Change | What you get |
+| --- | --- |
+| Saves during play | The save file is written to the SD card about a second after a game saves, not only when you quit. Turning the Pocket off mid-game no longer loses your saves. |
+| Screen Gap | A Core Setting for a black gap between the stacked screens, about as wide as the DS's hinge. |
+| Burst writes to main RAM | Main RAM is written in synchronous bursts and the ARM9's data cache writes lines back as blocks. This targets slowdowns in busy scenes; the gain in games has not been measured yet. |
+
+The price: **the WiFi register stand-in of the original is removed** to make
+room, because the chip is full. See [What was removed](#what-was-removed).
+The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
+
+NDS Plus is not the original core and is not endorsed by its author. Please
+report problems with NDS Plus [here](https://github.com/florianalber/nds-plus/issues),
+not to the original project, unless you have reproduced them with the
+original core.
+
+> **Status: experimental**, as the original at 0.5.5. Many games boot and
+> play, with sound and saves, but the core has fundamental speed limits: its
+> 3D geometry engine is still about 1.7 times slower than a DS's in busy
+> scenes, so 3D-heavy games can slow down or show missing lines, and some 3D
+> effects are switched off to fit the chip. See
+> [Pocket limitations](#pocket-limitations) and [Known issues](#known-issues)
+> before you try it.
 >
-> See the [game list](https://guardiansoul.github.io/openfpga-NintendoDS/compatibility.html)
-> for how games run, and vote how yours do. If a game doesn't run right,
-> please describe what goes wrong and where in the game, so it can be fixed.
+> The original's [game list](https://guardiansoul.github.io/openfpga-NintendoDS/compatibility.html)
+> shows how games run on the original core. Votes there are for the original,
+> so test with it before you vote.
+
+## What was removed
+
+- **The WiFi register stand-in.** The original keeps a part of the DS's WiFi
+  hardware (registers, no radio) so that games which start the WiFi chip see
+  it answer. NDS Plus has none, so a game that checks the WiFi chip can
+  behave differently, for example with a "communication error". Wireless
+  play works on neither core. If a game needs the stand-in, use the original
+  core for it; both can be installed at once.
 
 ## What you need
 
@@ -28,12 +62,15 @@ No BIOS, firmware or game data is included, and none can be shared.
 
 ## Setup
 
-1. **Core:** unzip the core package and copy its contents to the root of the
-   SD card, merging with the folders there. It holds
-   `Cores/GuardianSoul.NintendoDS/`, the platform files `Platforms/nds.json`
+1. **Core:** download `florianalber.NDSPlus_<version>_<date>.zip` from the
+   [latest release](https://github.com/florianalber/nds-plus/releases/latest),
+   unzip it and copy its contents to the root of the SD card, merging with
+   the folders there (on macOS merge by hand: Finder replaces folders). It holds
+   `Cores/florianalber.NDSPlus/`, the platform files `Platforms/nds.json`
    and `Platforms/_images/nds.bin`, and the core's own boot file in
-   `Assets/nds/GuardianSoul.NintendoDS/`. If your card already has a DS
-   platform from another core, keep yours.
+   `Assets/nds/florianalber.NDSPlus/`. NDS Plus installs next to the
+   original core and shares its BIOS, game and save folders. If your card
+   already has a DS platform from another core, keep yours.
 2. **BIOS and firmware:** copy these to `Assets/nds/common/`, with exactly
    these names:
 
@@ -60,10 +97,11 @@ is detected automatically, from the core's built-in list of each game's save
 chip. The rare 8 MiB NAND saves (WarioWare D.I.Y., Jam with the Band)
 are not supported.
 
-**Quit through the Pocket menu before you turn the Pocket off.** The save is
-written to the SD card when you quit, so turning the Pocket off mid-game
-loses everything saved since the game started. There is no sleep mode and
-there are no save states (Memories).
+The save file is written to the SD card about a second after the game
+finishes saving, and again when you quit through the Pocket menu. Don't turn
+the Pocket off in the moment after saving. NDS Plus and the original core
+use the same save files, so back up `Saves/nds/common/` before you switch
+between them. There is no sleep mode and there are no save states (Memories).
 
 ## Controls
 
@@ -110,13 +148,12 @@ The Pocket lacks some of the DS's hardware, so these can't work:
   Games that need fast or precise stylus input are hard or impossible.
 - **No microphone:** games that ask you to blow or speak hear silence.
 - **No wireless:** the Pocket has no WiFi radio. There is no local wireless
-  play, download play or Nintendo WFC. The core keeps enough of the DS's
-  WiFi hardware (registers, no radio) for games to start and run without a
-  "communication error".
+  play, download play or Nintendo WFC. NDS Plus has no WiFi hardware at all
+  (see [What was removed](#what-was-removed)).
 
 ## Known issues
 
-As of 0.5.5 (2026-12-01):
+As of the original's 0.5.5 (2026-12-01), which NDS Plus shares:
 
 - **3D effects are switched off** to fit the chip: shadow polygons,
   fog, edge marking and anti-aliasing. Games draw without
@@ -170,14 +207,19 @@ timing against a real DS, measured on the Pocket, is listed row by row in
   or I/O, are slower than on the DS.
 - The ARM9's memory protection unit doesn't raise data aborts.
 - Sound capture of a single channel captures the mix instead. Capture
-  levels and a few WiFi register details (start-up counter, baseband reads)
-  differ.
+  levels differ.
 
 ## Building from source
 
-See [BUILDING.md](BUILDING.md).
+See [BUILDING.md](BUILDING.md). NDS Plus is built on GitHub Actions with
+Quartus Prime Lite 23.1.1 (`.github/workflows/build.yml`), one job per fitter
+seed in `.github/build-seeds`. The Release workflow builds the same seeds and
+publishes the passing build with the most timing slack.
 
 ## How this was made
+
+This section describes the original core and is GuardianSoul's account. The
+NDS Plus changes were written with Anthropic Claude and tested on a Pocket.
 
 **Development:** started on 2026-10-22. Most of the work so far went into
 measurements, accuracy and fitting the design into the Pocket's FPGA.
@@ -237,6 +279,9 @@ and the core must run at 67 MHz.
 
 ## Credits
 
+- [GuardianSoul](https://github.com/GuardianSoul/openfpga-NintendoDS): the
+  Nintendo DS core that NDS Plus is a fork of. The rest of this list is the
+  original's.
 - [melonDS](https://github.com/melonDS-emu/melonDS) by Arisotura and the
   melonDS team: the behaviour reference the core was checked against, and
   the base of the census tool.
