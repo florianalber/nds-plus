@@ -55,7 +55,7 @@ module nds_arm7_port #(
     parameter int IW = 1,
     // 1: a line fill is one 4-word SRAM read burst (x_burst with its first word; nds_sram reads the words back to back,
     // 6 clocks each, nds_fr_arb holds the SRAM to the 4th): ~26 clocks a fill instead of 40 (Zelda PH NDSDiag056: 2,522
-    // fetch and 1,497 data fills a frame at 40). No store goes between a burst's words
+    // fetch and 1,497 data fills a frame at 40). (Since nds_sram's RA 4, the datasheet's access time: 8 clocks a word, ~34 a fill.) No store goes between a burst's words
     parameter bit XB = 1'b0,
     // 1 (with XB): critical word first and early restart. A fill starts at its missed word (the burst wraps in the line:
     // nds_sram), marks each word as it lands (fl_wv), and a fetch of a landed word of the line being filled is answered

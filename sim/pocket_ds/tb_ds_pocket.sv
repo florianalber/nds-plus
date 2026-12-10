@@ -105,13 +105,12 @@ module tb_ds_pocket;
         .adv_n(cram1_adv_n), .cre(cram1_cre), .ce0_n(cram1_ce0_n), .ce1_n(cram1_ce1_n), .oe_n(cram1_oe_n),
         .we_n(cram1_we_n), .ub_n(cram1_ub_n), .lb_n(cram1_lb_n));
 
-    // async SRAM (128K x 16) with the access times Phase 1 measured on the
-    // Pocket (phase1-foundation.md): reads sampled 29.9 ns after the address
-    // failed and 39.8 ns passed, and WE# needs 39.8 ns too. The model updates
-    // its output on falling clk_sys edges, so its age is half a clock (7.45
-    // ns) short of the sample's: T_AA 30 stands for 37.45 ns. A shorter
+    // async SRAM (128K x 16) with the AS6C2016-55's datasheet times: tAA 55
+    // ns, tWP 45 ns. The model updates its output on falling clk_sys edges,
+    // so its age is half a clock (7.45 ns) short of the sample's: T_AA 50
+    // stands for 57.45 ns, the chip's 55 and 2.45 ns of pin delay. A shorter
     // access reads garbled data, a shorter WE# pulse stores it inverted.
-    sram_model #(.T_AA(30.0), .T_WP(38.0)) u_sram (.clk(dut.clk_sys), .a(sram_a), .dq(sram_dq),
+    sram_model #(.T_AA(50.0), .T_WP(45.0)) u_sram (.clk(dut.clk_sys), .a(sram_a), .dq(sram_dq),
         .oe_n(sram_oe_n), .we_n(sram_we_n), .ub_n(sram_ub_n), .lb_n(sram_lb_n));
 
     // ---------------- files ----------------
