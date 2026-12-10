@@ -49,9 +49,46 @@ static s32 x100(u32 t1, u32 t2, u32 n1, u32 n2)
 	return (s32)((num >= 0 ? num + den / 2 : num - den / 2) / den);
 }
 
+#ifdef HWREF_SCREEN
+// On the Pocket core without the save device: the main-RAM rows that a change
+// to the PSRAM write path moves (and three that must stay), kept for the
+// table screen_table() prints. Values are cyc_per_access_x100, as in the csv.
+static struct { const char* test; const char* region; const char* op; int width; const char* label; s32 v; bool set; } s_scr[] = {
+	{ "store", "main_c0b0_seq",  "str",      32, "store nocache  str",  },
+	{ "store", "main_c0b0_seq",  "strb",      8, "store nocache  strb", },
+	{ "store", "main_c0b0_seq",  "stm8",     32, "store nocache  stm8", },
+	{ "store", "main_c0b1_seq",  "stm8",     32, "store wbuf     stm8", },
+	{ "store", "main_c1b1_miss", "str",      32, "store miss     str",  },
+	{ "store", "main_c1b1_miss", "stm8",     32, "store miss     stm8", },
+	{ "store", "main_c1b0_miss", "stm8",     32, "store miss b0  stm8", },
+	{ "raw",   "main_c0b0_s32",  "str_ldr",  32, "str+ldr nocache",     },
+	{ "dma",   "main_to_main",   "dma3_imm", 32, "dma main>main  32",   },
+	{ "dma",   "main_to_main",   "dma3_imm", 16, "dma main>main  16",   },
+	{ "dma",   "vram_to_main",   "dma3_imm", 32, "dma vram>main  32",   },
+	{ "store", "main_c1b1_warm", "stm8",     32, "same: warm     stm8", },
+	{ "load",  "main_c0b0_seq",  "ldr",      32, "same: nocache  ldr",  },
+	{ "dma",   "main_to_vram",   "dma3_imm", 32, "same: main>vram 32",  },
+};
+
+static void screen_table(void)
+{
+	iprintf("\x1b[2J" VERSION " cycles x100\n\n");
+	for (unsigned i = 0; i < sizeof s_scr / sizeof s_scr[0]; i++) {
+		if (s_scr[i].set) iprintf("%-20s %7ld\n", s_scr[i].label, (long)s_scr[i].v);
+		else iprintf("%-20s       -\n", s_scr[i].label);
+	}
+	iprintf("\ndone: note or photograph");
+}
+#endif
+
 static void row(const char* test, const char* region, int width, const char* op,
                 u32 n1, u32 n2, u32 t1, u32 t2)
 {
+#ifdef HWREF_SCREEN
+	for (unsigned i = 0; i < sizeof s_scr / sizeof s_scr[0]; i++)
+		if (width == s_scr[i].width && !strcmp(test, s_scr[i].test) && !strcmp(region, s_scr[i].region) &&
+		    !strcmp(op, s_scr[i].op)) { s_scr[i].v = x100(t1, t2, n1, n2); s_scr[i].set = true; }
+#endif
 	buf_printf(&s_csv, "%s,%s,%d,%s,%lu,%lu,%lu,%lu,%ld\n", test, region, width, op,
 	           (unsigned long)n1, (unsigned long)n2, (unsigned long)t1, (unsigned long)t2,
 	           (long)x100(t1, t2, n1, n2));
@@ -402,6 +439,12 @@ int main(void)
 	buf_printf(&s_info, "dma_timeouts %lu\n", (unsigned long)g_dma_timeouts);
 	if (s_skip.p) buf_printf(&s_info, "%s", s_skip.p);
 	buf_printf(&s_info, "total_cycles %lu\n", (unsigned long)(now32() - t_start));
+#ifdef HWREF_SCREEN
+	// no card to write to: the table stays on the screen (and no GX part after it)
+	free(s_csv.p); free(s_info.p); free(s_skip.p);
+	screen_table();
+	for (;;) swiWaitForVBlank();
+#endif
 	iprintf("\x1b[8;0Hwriting files...\n");
 	buf_write(&s_csv, "memtime.csv");
 	buf_write(&s_info, "memtime_info.txt");

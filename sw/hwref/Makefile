@@ -80,6 +80,11 @@ dmaslip_TITLE := hwref ARM9 access during DMA;NDS_Pocket hw reference;results in
 
 all: $(PROGS:%=$(OUT)/%.nds) $(ALL) $(OUT)/arm7time.nds
 
+# memtime for the Pocket core without a card to write to: no FAT, and the
+# main-RAM store rows as a table on the screen (build/hwref-screen/memtime.nds).
+memtime-screen:
+	$(MAKE) OUT=$(OUT)-screen EXTRA='-DHWREF_SCREEN -DHWREF_HEADLESS' $(OUT)-screen/memtime.nds
+
 # arm7time.nds: its own ARM7 program (calico's ds7 library, arm7time/arm7.c),
 # so it isn't part of hwref.nds, which keeps calico's stock ARM7.
 CFLAGS7 := -O2 -g -Wall -mcpu=arm7tdmi -mthumb -D__NDS__ -DARM7 -I$(CALICO)/include -ffunction-sections -fdata-sections
