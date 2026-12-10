@@ -8,7 +8,7 @@
 //             at their acceptance, others' writes; a word others wrote in the last 16 clocks may still show its old
 //             value). Others write only a band the CPU does not store to, so no ordering between the two is needed.
 //   SR = 1 (LOCK 0): the port's SRAM side is the real nds_fr_arb (HS) and nds_sram, on a chip model that drives a half
-//             only after its address has been stable for 3 clocks (tb_sram's); others' writes and checked reads go
+//             only after its address has been stable for 4 clocks (tb_sram's); others' writes and checked reads go
 //             through the arbiter's fabric side (inv from the arbiter; a fabric read must see the ARM7's stores)
 `timescale 1ns/1ps
 module tb_p7lock;
@@ -112,7 +112,7 @@ module tb_p7lock;
   initial for (int i = 0; i < 65536; i++) begin chip[2*i] = sram[i][15:0]; chip[2*i+1] = sram[i][31:16]; end
   logic [16:0] pa = '1; int stable = 0;
   always @(posedge clk) begin stable <= (sram_a == pa) ? stable + 1 : 1; pa <= sram_a; end
-  assign sram_dq = (SR && !oe_n && we_n) ? (stable >= 2 && sram_a == pa ? chip[sram_a] : 16'hDEAD) : 16'bz;
+  assign sram_dq = (SR && !oe_n && we_n) ? (stable >= 3 && sram_a == pa ? chip[sram_a] : 16'hDEAD) : 16'bz;
   logic we_q = 1;
   always @(posedge clk) begin                  // a write lands at WE#'s rising edge
     we_q <= we_n;

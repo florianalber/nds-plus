@@ -4,25 +4,33 @@
 // carries the read word.
 //
 // All pin outputs are registered (I/O cell registers) and dq is captured in
-// an input register every clock. The timing is Phase 1's hardware
-// measurement of this SRAM (phase1-foundation.md, nds-fit #60 run): a read
-// sampled 39.8 ns or more after the address passed every round, 29.9 ns
-// failed, and WE# needs the same 39.8 ns. So each half's address is held RA
-// clocks (44.7 ns) before it is sampled, and WE# is low WP clocks (44.7 ns).
-// (The first version assumed a 10 ns part: 2 clocks and a 1-clock WE# pulse,
-// which gave a white screen in every game on hardware, #211.)
+// an input register every clock. The part is an AS6C2016-55BIN (Analogue's
+// "External Hardware" page; Alliance datasheet rev 1.1, -55 grade, -40..85 C,
+// 2.7..5.5 V): tAA / tBA 55 ns max, tOE 30 ns max, tOH 10 ns min, tWP 45 ns
+// min, tAW / tBW 50 ns min, tDW 25 ns min, tAS / tWR / tDH 0. So each half's
+// address is held RA clocks (59.7 ns) before it is sampled, which leaves the
+// chip those 59.7 ns less the pin registers' way out and back in (tools/fit/
+// sram_io_sta.tcl reports it per fit), and WE# is low WP clocks (59.7 ns);
+// a write's address and byte lanes are valid 1 + WP clocks before WE# rises.
+// (History: the first version assumed a 10 ns part, 2 clocks and a 1-clock
+// WE# pulse, which gave a white screen in every game on hardware, #211. Phase
+// 1 then measured one Pocket, phase1-foundation.md, nds-fit #60 run: a read
+// sampled 39.8 ns after the address passed every round, 29.9 ns failed; up to
+// 0.5.5 the core ran RA = WP = 3, 44.7 ns, which that one unit passes but the
+// datasheet does not cover: 3 clocks leave the chip about 40 ns of its 55,
+// and tWP was 0.3 ns short.)
 //   read word:  lo address RA clocks, hi address RA clocks, done the clock after
 //   write word: per half with a byte enable set: address (bus released, OE
 //               high), data + WE low for WP clocks, WE high (address and data
 //               held); the bus is released after the last half
 module nds_sram #(
-    parameter int RA = 3,           // clocks from a half's address to its sample
-    parameter int WP = 3            // clocks WE# is low
+    parameter int RA = 4,           // clocks from a half's address to its sample
+    parameter int WP = 4            // clocks WE# is low
 ) (
     input  logic        clk,
     input  logic        rst,
     input  logic        req,
-    input  logic        burst,          // with req, a read: the line's 4 words from addr on, wrapping (critical word first), back to back (6 clocks a word), a done for each
+    input  logic        burst,          // with req, a read: the line's 4 words from addr on, wrapping (critical word first), back to back (2 * RA clocks a word), a done for each
     input  logic        we,
     input  logic [17:2] addr,
     input  logic [3:0]  be,
