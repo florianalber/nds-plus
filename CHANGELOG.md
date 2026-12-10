@@ -29,6 +29,15 @@ and nearly all of the work in this core, is GuardianSoul's.
 - The core installs as `florianalber.NDSPlus` next to the original core and
   shares its BIOS, game and save folders.
 
+### Fixed
+
+- **SRAM timing follows the datasheet.** The Pocket's SRAM is a 55 ns part
+  (AS6C2016-55). The original gives it about 38 to 41 ns per access, which
+  works on the tested devices but is outside the chip's specification. NDS
+  Plus gives it 59.7 ns for reads and writes, for margin across devices and
+  temperature. The price: the ARM7's accesses to this memory take about a
+  third longer.
+
 ### Removed
 
 - **The WiFi register stand-in.** The original keeps a part of the DS's WiFi

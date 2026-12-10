@@ -20,6 +20,7 @@ around it:
 | --- | --- |
 | Saves during play | The save file is written to the SD card about a second after a game saves, not only when you quit. Turning the Pocket off mid-game no longer loses your saves. |
 | Screen Gap | A Core Setting for a black gap between the stacked screens, about as wide as the DS's hinge. |
+| SRAM timing | The Pocket's 55 ns SRAM gets its datasheet access time (59.7 ns instead of about 40), for margin across devices and temperature. ARM7 accesses to it take about a third longer. |
 | Burst writes to main RAM | Main RAM is written in synchronous bursts and the ARM9's data cache writes lines back as blocks. This targets slowdowns in busy scenes; the gain in games has not been measured yet. |
 
 The price: **the WiFi register stand-in of the original is removed** to make
