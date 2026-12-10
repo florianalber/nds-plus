@@ -272,7 +272,7 @@ foreach c {cram0 cram1} n {chip0 chip1} {
 # flops' (#644: -0.004 ns hold, w7[15] -> sound_run_ram datain); the plain hold
 # check covers that (#1365: +0.01 ns; the 0.1 ns margin once asked for here
 # reported -0.09 ns on the full chip).
-# async SRAM: nds_sram holds every address two clk_sys cycles (29.8 ns) and
+# async SRAM: nds_sram holds every address four clk_sys cycles (59.7 ns) and
 # drives and samples the pins from I/O cell registers, so the pin paths are
 # fixed by the protocol, not by placement
 set_false_path -to [get_ports "sram_a\[*\] sram_dq\[*\] sram_oe_n sram_we_n sram_ub_n sram_lb_n"]

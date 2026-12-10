@@ -86,7 +86,10 @@ jobs:
             sed -i "s/\\(parameter integer $n = \\)[^,]*,/\\1$v,/" rtl/pocket/core_top_ds.sv
             grep -n "parameter integer $n = " rtl/pocket/core_top_ds.sv | cut -c1-80
           fi
-          scripts/build_ds.sh build/ds "$seed"
+          rc=0; scripts/build_ds.sh build/ds "$seed" || rc=$?
+          # the async SRAM's pin delays on this fit (ds.sdc cuts those paths): what a read leaves the chip
+          (cd build/ds && quartus_sta -t ../../tools/fit/sram_io_sta.tcl > sram_io.log 2>&1) || true
+          exit $rc
           SH
           set +e
           docker run --rm --user 0 --entrypoint bash -e SEED='${{ matrix.seed }}' \
@@ -106,6 +109,7 @@ jobs:
           section "ignored assignments"; grep -a -h -i 'ignored\|not supported\|is not available' $d/map.log $d/fit.log 2> /dev/null | sort | uniq -c | sort -rn | head -30 || true
           section "sta summary";     cat $d/output_files/apf_top.sta.summary 2> /dev/null | head -120 || true
           section "worst paths";     head -150 $d/worst_paths.txt 2> /dev/null || true
+          section "sram pins";       cat $d/sram_io.txt 2> /dev/null || tail -25 $d/sram_io.log 2> /dev/null || true
           section "timing receipt";  head -80 $d/timing_receipt.txt 2> /dev/null || true
           section "entities";        sed -n '/^; Fitter Resource Utilization by Entity/,/^+-.*+$/p' $r 2> /dev/null | cut -c1-200 | head -150 || true
           section "tail of the logs"; for f in map fit asm sta; do echo "--- $f.log"; tail -15 $d/$f.log 2> /dev/null || true; done

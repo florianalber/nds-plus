@@ -1,5 +1,6 @@
-// nds_sram against an async SRAM model that drives a half's data only after its address has been stable for RA (3)
-// clocks, counting the clock it is sampled at (Phase 1's measured 39.8 ns; earlier it drives 16'hDEAD). Random single reads, 4-word bursts and writes
+// nds_sram against an async SRAM model that drives a half's data only after its address has been stable for RA (4)
+// clocks, counting the clock it is sampled at (the AS6C2016-55's tAA 55 ns; earlier it drives 16'hDEAD), and stores a
+// write inverted unless WE# was low for 4 clocks (tWP 45 ns). Random single reads, 4-word bursts and writes
 // (byte enables), every read word checked against a reference memory.
 //   build: verilator --binary --top-module tb_sram rtl/pocket/nds_sram.sv sim/pocket_ds/tb_sram.sv [+define+SRAM_BURST_MUT]
 `timescale 1ns/1ps
@@ -15,13 +16,13 @@ module tb_sram;
   logic [15:0] mem [0:(1<<17)-1];
   logic [16:0] pa = '1; int stable = 0;
   always @(posedge clk) begin stable <= (sram_a == pa) ? stable + 1 : 1; pa <= sram_a; end
-  assign sram_dq = (!oe_n && we_n) ? (stable >= 2 && sram_a == pa ? mem[sram_a] : 16'hDEAD) : 16'bz;
-  logic we_q = 1;
+  assign sram_dq = (!oe_n && we_n) ? (stable >= 3 && sram_a == pa ? mem[sram_a] : 16'hDEAD) : 16'bz;
+  logic we_q = 1; int wlow = 0;
   always @(posedge clk) begin                  // a write lands at WE#'s rising edge
-    we_q <= we_n;
+    we_q <= we_n; wlow <= we_n ? 0 : wlow + 1;
     if (!we_q && we_n) begin
-      if (!lb_n) mem[sram_a][7:0] = sram_dq[7:0];
-      if (!ub_n) mem[sram_a][15:8] = sram_dq[15:8];
+      if (!lb_n) mem[sram_a][7:0] = wlow >= 4 ? sram_dq[7:0] : ~sram_dq[7:0];
+      if (!ub_n) mem[sram_a][15:8] = wlow >= 4 ? sram_dq[15:8] : ~sram_dq[15:8];
     end
   end
   // the reference

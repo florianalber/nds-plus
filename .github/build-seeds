@@ -9,5 +9,10 @@
 # The device runs with PSRAM_WOFS 0 (the default).
 # with the Screen Gap setting (8aaec48): PASS 13asR +0.031, 7asR +0.025;
 #   FAIL 5asR -0.004, 11asR -0.016, 9asR -0.532, 1asR -0.551
+# with the SRAM at its datasheet times (nds_sram RA 4, WP 4): sweep
 13asR
 7asR
+5asR
+11asR
+9asR
+1asR

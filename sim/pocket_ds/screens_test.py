@@ -36,10 +36,10 @@ MUTANTS = [
     # the SDRAM bus (M1): read words to their owner, VRAM blocks of 32 bytes
     ('pocket/nds_sdram_bus.sv', "w_valid[own[own_r]] <= 1'b1;", "w_valid[own[own_w]] <= 1'b1;"),
     ('pocket/core_top_ds.sv', "nds_sdram_xport #(.QW(8), .SHARED(1)) x_vram", "nds_sdram_xport #(.QW(4), .SHARED(1)) x_vram"),
-    # the SRAM's measured access times (sram_model): reads sampled 2 clocks
-    # after the address, a 1-clock WE# pulse (the first nds_sram, #211)
-    ('pocket/nds_sram.sv', "parameter int RA = 3,", "parameter int RA = 2,"),
-    ('pocket/nds_sram.sv', "parameter int WP = 3 ", "parameter int WP = 1 "),
+    # the SRAM's datasheet access times (sram_model): reads sampled 3 clocks
+    # after the address (the core up to 0.5.5), a 2-clock WE# pulse
+    ('pocket/nds_sram.sv', "parameter int RA = 4,", "parameter int RA = 3,"),
+    ('pocket/nds_sram.sv', "parameter int WP = 4 ", "parameter int WP = 2 "),
     # the pad line that makes a frame's DE lines even (the APF scaler)
     ('pocket/nds_video.sv', "if (k == 8'd192) obuf <= 0;", "if (k == 8'd191) obuf <= 0;"),
     # the bottom screen's writes through the controller's write FIFO
