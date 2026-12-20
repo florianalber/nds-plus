@@ -12,9 +12,19 @@
 # with the SRAM at its datasheet times (nds_sram RA 4, WP 4; eab828a): PASS 7asR +0.075, 11asR +0.020, 9asR +0.003;
 #   FAIL 13asR -0.086, 1asR -0.557; 5asR does not fit (1,850 LABs)
 # on the original 0.5.6 (fog, outlines, shadows, its own PSRAM burst writes, WIFI 3): first sweep
-7asR
-11asR
-13asR
-9asR
-1asR
-5asR
+#   (4d9b8f5) FAIL 1asR -0.002, 9asR -0.203, 5asR -0.204, 11asR -0.222, 13asR -0.458, 7asR -1.081 (1,846-1,848 LABs)
+# second sweep: new seeds, and "q" (physical synthesis for timing) on the closest three
+2asR
+3asR
+4asR
+6asR
+8asR
+10asR
+12asR
+14asR
+15asR
+16asR
+17asR
+1asRq
+9asRq
+5asRq
