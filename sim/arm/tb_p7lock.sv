@@ -8,7 +8,7 @@
 //             at their acceptance, others' writes; a word others wrote in the last 16 clocks may still show its old
 //             value). Others write only a band the CPU does not store to, so no ordering between the two is needed.
 //   SR = 1 (LOCK 0): the port's SRAM side is the real nds_fr_arb (HS) and nds_sram, on a chip model that drives a half
-//             only after its address has been stable for 4 clocks (tb_sram's); others' writes and checked reads go
+//             only after its address has been stable for 3 clocks (tb_sram's); others' writes and checked reads go
 //             through the arbiter's fabric side (inv from the arbiter; a fabric read must see the ARM7's stores)
 `timescale 1ns/1ps
 module tb_p7lock;
@@ -72,10 +72,10 @@ module tb_p7lock;
   assign m = LOCK ? a : b;
 
   generate if (LOCK) begin : g_ref
-    nds_arm7_port_ref #(.IL(IL), .DL(DL)) u_ref (.clk, .rst, .wramcnt,
+    nds_arm7_port_ref #(.IL(IL), .DL(DL), .TPUMP(TPUMP), .IW(IW), .XB(XB), .ER(ER), .XH(HS != 0), .ERD(ERD != 0), .DW(DW), .DPK(DPK != 0), .ITD(ITD != 0)) u_ref (.clk, .clk2, .rst, .wramcnt,
       .i_req, .i_addr, .i_rdata(a.i_rdata), .i_ok(a.i_ok), .d_req, .d_we, .d_be, .d_addr, .d_wdata, .d_rdata(a.d_rdata), .d_ok(a.d_ok),
       .ib_addr(a.ib_addr), .i_boot_q, .db_addr(a.db_addr), .d_boot(a.d_boot), .d_boot_q,
-      .x_req(a.x_req), .x_we(a.x_we), .x_addr(a.x_addr), .x_be(a.x_be), .x_wdata(a.x_wdata), .x_stores(a.x_stores), .x_done, .x_rdata,
+      .x_req(a.x_req), .x_we(a.x_we), .x_addr(a.x_addr), .x_be(a.x_be), .x_wdata(a.x_wdata), .x_stores(a.x_stores), .x_burst(a.x_burst), .x_done, .x_rdata,
       .inv, .inv_addr, .f_req(a.f_req), .f_we(a.f_we), .f_addr(a.f_addr), .f_be(a.f_be), .f_wdata(a.f_wdata), .f_ack, .f_rdata,
       .wr_mon(1'b0), .wr_addr(32'd0));
   end else begin : g_noref
@@ -112,7 +112,7 @@ module tb_p7lock;
   initial for (int i = 0; i < 65536; i++) begin chip[2*i] = sram[i][15:0]; chip[2*i+1] = sram[i][31:16]; end
   logic [16:0] pa = '1; int stable = 0;
   always @(posedge clk) begin stable <= (sram_a == pa) ? stable + 1 : 1; pa <= sram_a; end
-  assign sram_dq = (SR && !oe_n && we_n) ? (stable >= 3 && sram_a == pa ? chip[sram_a] : 16'hDEAD) : 16'bz;
+  assign sram_dq = (SR && !oe_n && we_n) ? (stable >= 2 && sram_a == pa ? chip[sram_a] : 16'hDEAD) : 16'bz;
   logic we_q = 1;
   always @(posedge clk) begin                  // a write lands at WE#'s rising edge
     we_q <= we_n;
