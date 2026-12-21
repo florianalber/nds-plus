@@ -13,14 +13,16 @@ florianalber.NDSPlus_<version>_<date>.zip, Analogue's recommended name:
   public metadata and info text;
 - the boot ROM moves to Assets/nds/florianalber.NDSPlus/;
 - the platform, its image, the core icon, the GPL-3 text and every licence
-  the bitstream needs go in.
+  the bitstream needs go in;
+- Cores/florianalber.NDSPlus/updaters.json declares the AI tools used
+  (Analogue's "declare_ai" list).
 
 It refuses a build whose result.txt doesn't say timing PASS, a diagnostics
 core, a missing save or boot ROM slot, or a build machine's path left in the
 package, binaries included. Test builds keep the original core's id
 (tools/ds/package.py). The Release workflow (.github/workflows/release.yml) runs this.
 
-  python3 tools/ds/package_release.py build/ds/package --result build/ds/result.txt --version 0.1.0
+  python3 tools/ds/package_release.py build/ds/package --result build/ds/result.txt --version 0.2.0
 """
 import argparse
 import datetime
@@ -33,6 +35,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from about import ABOUT  # noqa: E402
 import pocket_image  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,26 +55,22 @@ LICENSES = (                               # (source, name in the core's license
     (ROOT/'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'),
     (ROOT/'CHANGELOG.md', 'CHANGELOG.md'),
 )
-# One line per paragraph: the Pocket wraps info.txt itself.
-INFO = """NDS Plus {version}: a Nintendo DS core for Analogue Pocket. A fork of GuardianSoul's Nintendo DS core ({upstream}), modified by {author}. Not the original core: report problems with NDS Plus at {repo}.
-
-You need your own DS BIOS and firmware (bios9.bin, bios7.bin and firmware.bin in Assets/nds/common) and your own .nds games, in the same folder. Games start directly, without the DS menu.
-
-Saves go to Saves/nds/common about a second after the game saves, and again when you quit through the Pocket menu.
-
-Select + L or R changes the screen layout. Select + A, B, X or Y turns touch mode on or off; in touch mode the D-Pad moves the cursor and A touches. Core Settings change this.
-
-Setup, controls and source: {repo}. The core is GPL-3.0-or-later; see the licenses folder.
-"""
 PLATFORM_JSON = {'platform': {'category': 'Handheld', 'name': 'Nintendo DS', 'year': 2004, 'manufacturer': 'Nintendo'}}
 # a build machine's paths
 PRIVATE = re.compile(r'/(?:home|run/media|tmp)/', re.I)
+# the About page: the fork's lines first, then the original's text (tools/ds/about.py)
+FORK_INFO = """NDS Plus {version}: a fork of GuardianSoul's Nintendo DS core ({upstream}), modified by {author}. Not the original core: report problems with NDS Plus at {repo}.
+
+"""
 
 
 def package_notice():
     sys.path.insert(0, str(ROOT/'tools/ds'))
     import package
     return package.NOTICE
+
+
+AI_TOOLS = ['Claude', 'Codex']     # the agents that wrote the original core (its AGENTS.md) and the fork's changes
 
 
 def main():
@@ -110,13 +109,16 @@ def main():
 
     meta = load('core.json')
     # APF caps core.json descriptions at 63 characters.
-    description = 'Nintendo DS. Fork of GuardianSoul.NintendoDS: safer saves'
-    assert len(description) <= 63
+    DESCRIPTION = 'Nintendo DS. Fork of GuardianSoul.NintendoDS'
+    assert len(DESCRIPTION) <= 63
     meta['core']['metadata'].update(platform_ids=[PLATFORM], shortname=SHORTNAME,
-        description=description, author=AUTHOR, url=REPO,
+        description=DESCRIPTION, author=AUTHOR, url=REPO,
         version=args.version, date_release=args.date)
     write('core.json', meta)
-    (core/'info.txt').write_text(INFO.format(author=AUTHOR, repo=REPO, upstream=UPSTREAM, version=args.version))
+    # Analogue's AI-use declaration: Cores/<core id>/updaters.json lists the AI tools the core was made with
+    write('updaters.json', {'declare_ai': AI_TOOLS})
+    (core/'info.txt').write_text(FORK_INFO.format(author=AUTHOR, repo=REPO, upstream=UPSTREAM, version=args.version)
+                                 + ABOUT.format(author='GuardianSoul', repo=UPSTREAM))
 
     shutil.copyfile(ROOT/'LICENSE', core/'LICENSE.txt')
     notices = core/'licenses'; shutil.rmtree(notices, ignore_errors=True); notices.mkdir()
@@ -136,7 +138,8 @@ def main():
     assets = sd/'Assets'/PLATFORM/'common'; assets.mkdir(parents=True)
     (assets/'PLACE-BIOS-AND-GAMES-HERE.txt').write_text(
         'Place your own DS BIOS and firmware dumps here: bios9.bin (4,096 bytes), bios7.bin (16,384 bytes) '
-        'and firmware.bin (262,144 bytes on a DS or DS Lite). Put your .nds games here too.\n'
+        'and firmware.bin (262,144 bytes on a DS or DS Lite, or 131,072 bytes dumped from a DSi or 3DS). '
+        'Put your .nds games here too.\n'
         'No BIOS, firmware or game is included.\n')
 
     for path in sorted(sd.rglob('*')):     # binaries too: the bitstream and boot ROM carry strings

@@ -136,7 +136,6 @@ module nds_fabric #(
     // (main RAM only) takes a word per a9_wnext pulse (a9_wdata shows the
     // next one the cycle after) and acks with the eighth
     input  logic        a9_n8,
-    input  logic        a9_w4,              // the block write is 4 words at a9_addr (16 bytes: arm9_mem's half line)
     output logic        a9_rvalid,
     output logic        a9_wnext,
     // ARM7 slow path (nds_arm7_port)
@@ -167,7 +166,6 @@ module nds_fabric #(
     // a 32-byte block (MR_BLOCK): a read returns its 8 words on rvalid; a
     // write takes mr_wdata on each mr_wnext pulse (8), then acks
     output logic        mr_n8,
-    output logic        mr_w4,              // the ARM9's block write is 4 words (nds_psram s_w4)
     input  logic        mr_wnext,
     // shared WRAM, ARM7 WRAM, BIOS7, BIOS9 (0x1C000) in the external SRAM (nds_fr_arb; SRAM
     // byte addresses as nds_arm7_port lists them): request held until done
@@ -300,6 +298,11 @@ module nds_fabric #(
     // ---------------------------------------------------------------- line buffers
     logic [1:0]   cls;           // 0 ARM9, 1 ARM7 and sound, 2 DMA (3: DMA_RA's second DMA line)
     logic         dsl;           // DMA_RA: the DMA's line is slot 3
+    // BIT5 (DMA_RA with 32-byte lines): a DMA line sits in slot 2 + its address bit 5, so a unit's line and the
+    // read-ahead's (the next one) are always in different slots and the slot needs no choosing: d3 is the source's bit 5,
+    // the read-ahead's slot its own line's. Tags keep bits 21:6. Differs from the free choice only when DMA channels
+    // that preempt each other use two lines with the same bit 5 (one more line fill; core-vs-ds R130 row)
+    localparam bit BIT5 = DMA_RA != 0 && DMA_B8 != 0;
     assign cls = mst == 2'd0 ? {1'b1, dsl} : mst == 2'd1 ? 2'd0 : 2'd1;
     logic [3:0]   lb_v;
     logic [21:4]  lb_tag [4];
@@ -316,14 +319,14 @@ module nds_fabric #(
 `endif
     logic [3:0]   t_eq5, t_eq;
     always_comb for (int c = 0; c < 4; c++) begin
-        t_eq5[c] = lb_tag[c][21:5] == tag_compare_addr[21:5];
+        t_eq5[c] = BIT5 && c >= 2 ? lb_tag[c][21:6] == tag_compare_addr[21:6] && tag_compare_addr[5] == (c == 3)
+                                  : lb_tag[c][21:5] == tag_compare_addr[21:5];
         t_eq[c]  = t_eq5[c] && ((DMA_B8 != 0 && c >= 2) || lb_tag[c][4] == tag_compare_addr[4]);
     end
     wire          lb_hit = lb_v[cls] && t_eq[cls];
     logic [2:0]   fw;            // fill word (blocks: 0..7)
     logic         blk;           // the access is an ARM9 32-byte block
     logic [2:0]   bk;            // block write: words taken
-    logic         blk4;          // ... of 4 (a9_w4, from the grant)
     logic         rv9;           // block read: a word to the ARM9 this cycle
     // the lines' words in an MLAB at {class, word}: read with the address
     // being granted (S_IDLE), so a hit's word is there in S_GO
@@ -338,7 +341,7 @@ module nds_fabric #(
 `ifdef FAB_RASL_MUT
     wire          ra_sl = dsl;                                  // (mutant: the unit's own line)
 `else
-    wire          ra_sl = !dsl;
+    wire          ra_sl = BIT5 ? ra_q[5] : !dsl;
 `endif
     // DMA_B8: the two DMA lines hold 32 bytes each, words {1, slot, word}; the others keep 16 at {0, 0, class, word}
     generate if (DMA_B8 != 0) begin : g_lb8
@@ -406,10 +409,15 @@ module nds_fabric #(
     // selected slot. Only a read needs the source comparison for slot 3.
 `ifdef FAB_DMA_SLOT_MUT
     wire d3 = 1'b0;  // mutant: ignore a valid slot-3 source hit
+`elsif FAB_BIT5_MUT
+    wire d3 = BIT5 ? dm_src[4] : !dm_we && d3s;   // (mutant: the slot from bit 4)
 `else
-    wire d3 = !dm_we && d3s;
+    wire d3 = BIT5 ? dm_src[5] : !dm_we && d3s;
 `endif
-    wire dm_hit = !dm_we && dm_src[31:24] == 8'h02 && ((lb_v[2] && lb_tag[2][21:5] == dm_qs[21:5] && (DMA_B8 != 0 || lb_tag[2][4] == dm_qs[4])) || d3s);
+    // (BIT5: each slot's compare against bits 21:6, the source's bit 5 picks the slot)
+    wire dh2 = BIT5 ? lb_v[2] && lb_tag[2][21:6] == dm_qs[21:6] && !dm_src[5] : lb_v[2] && lb_tag[2][21:5] == dm_qs[21:5] && (DMA_B8 != 0 || lb_tag[2][4] == dm_qs[4]);
+    wire dh3 = BIT5 ? lb_v[3] && lb_tag[3][21:6] == dm_qs[21:6] && dm_src[5] : d3s;
+    wire dm_hit = !dm_we && dm_src[31:24] == 8'h02 && (dh2 || dh3);
     // synthesis translate_off
     always_ff @(posedge clk)
         if (!rst && dm_req && !dm_we && dm_src !== dm_addr)
@@ -516,7 +524,8 @@ module nds_fabric #(
 `ifdef FAB_RAHAS_MUT
     wire ra_has = (lb_v[2] && lb_tag[2] == uq) || (lb_v[3] && lb_tag[2] == uq);      // (mutant: slot 3 by slot 2's tag)
 `else
-    wire ra_has = (lb_v[2] && lb_tag[2][21:5] == uq[21:5] && (DMA_B8 != 0 || lb_tag[2][4] == uq[4]))
+    wire ra_has = BIT5 ? (uq[5] ? lb_v[3] && lb_tag[3][21:6] == uq[21:6] : lb_v[2] && lb_tag[2][21:6] == uq[21:6])
+               : (lb_v[2] && lb_tag[2][21:5] == uq[21:5] && (DMA_B8 != 0 || lb_tag[2][4] == uq[4]))
                || (lb_v[3] && lb_tag[3][21:5] == uq[21:5] && (DMA_B8 != 0 || lb_tag[3][4] == uq[4]));
 `endif
     wire ra_start = DMA_RA != 0 && ra_st == RA_IDLE && sd_st == SD_IDLE && !(DMA_PW != 0 && pw_v) && !(sn_req && sn_addr[31:24] == 8'h02)
@@ -598,8 +607,7 @@ module nds_fabric #(
                     mst <= 2'd1; cpu <= 1'b0; we <= a9_we; addr <= a9_addr; be <= a9_be; wdata <= a9_wdata;
                     ugw <= a9gx;
                     blk <= MR_BLOCK != 0 && a9_n8;
-                    blk4 <= a9_w4;
-                    if (MR_BLOCK != 0 && a9_n8) begin addr[4:0] <= {A9_CWF != 0 && !a9_we ? a9_addr[4:2] : {a9_we && a9_addr[4], 2'b00}, 2'b00}; be <= 4'hF; end
+                    if (MR_BLOCK != 0 && a9_n8) begin addr[4:0] <= {A9_CWF != 0 && !a9_we ? a9_addr[4:2] : 3'd0, 2'b00}; be <= 4'hF; end
                 end else if (grant[2]) begin
                     mst <= 2'd2; cpu <= 1'b1; we <= a7_we; addr <= a7_addr; be <= a7_be; wdata <= a7_wdata;
                 end else begin
@@ -706,7 +714,7 @@ module nds_fabric #(
                 else st <= S_IDLE;
         endcase
         // DMA_RA: the read-ahead's line is invalid while it fills, then valid
-        if (ra_start) lb_v[{1'b1, !dsl}] <= 1'b0;
+        if (ra_start) lb_v[{1'b1, BIT5 ? ra_q[5] : !dsl}] <= 1'b0;
         if (ra_fill && mr_rvalid && fw == (DMA_B8 != 0 ? 3'd7 : 3'd3)) begin lb_v[{1'b1, ra_sl}] <= 1'b1; lb_tag[{1'b1, ra_sl}] <= ra_q; end
         // the sound side path's writes leave no stale line behind: they drop
         // every line (sound writes main RAM only for capture; a dropped line
@@ -886,7 +894,6 @@ module nds_fabric #(
     assign mr_wdata = sd_on ? sn_wdata : pw_m ? pw_d : blk ? a9_wdata : wdata;
     assign mr_n8    = !sd_on && !pw_m && (DMA_B8 != 0 && ra_on || !ra_on && (blk || DMA_B8 != 0 && d_line && !we));
     assign a9_wnext = st == S_MAIN && blk && we && mr_wnext;
-    assign mr_w4    = !sd_on && !pw_m && !ra_on && blk && we && blk4;
     always_ff @(posedge clk) rv9 <= st == S_FILL && blk && mr_rvalid;
     assign a9_rvalid = rv9 || (done && bl_word);
 
@@ -910,7 +917,7 @@ module nds_fabric #(
     assign mon_we     = (done && we && !blk) || sd_mon || bk_mon;
     assign mon_master = sd_mon ? 2'd3 : mst;
     assign mon_cpu    = sd_mon ? 1'b1 : cpu;
-    assign mon_addr   = sd_mon ? {sn_addr[31:2], 2'b00} : bk_mon ? {addr[31:5], bk[2] | addr[4], bk[1:0], 2'b00} : addr;
+    assign mon_addr   = sd_mon ? {sn_addr[31:2], 2'b00} : bk_mon ? {addr[31:5], bk, 2'b00} : addr;
     assign mon_be     = sd_mon ? 4'hF : bk_mon ? 4'hF : be;
     assign mon_wdata  = sd_mon ? sn_wdata : bk_mon ? a9_wdata : wdata;
 endmodule

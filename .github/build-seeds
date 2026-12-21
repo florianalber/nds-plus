@@ -11,5 +11,9 @@
 #   FAIL 5asR -0.004, 11asR -0.016, 9asR -0.532, 1asR -0.551
 # with the SRAM at its datasheet times (nds_sram RA 4, WP 4; eab828a): PASS 7asR +0.075, 11asR +0.020, 9asR +0.003;
 #   FAIL 13asR -0.086, 1asR -0.557; 5asR does not fit (1,850 LABs)
-7asR
-11asR
+# on the original 0.5.6 (fog, outlines, shadows, its own PSRAM burst writes, WIFI 3): first sweep
+#   (4d9b8f5) FAIL 1asR -0.002, 9asR -0.203, 5asR -0.204, 11asR -0.222, 13asR -0.458, 7asR -1.081 (1,846-1,848 LABs)
+#   (4cb8eb1) PASS 12asR +0.035, 4asR +0.030; FAIL 10asR -0.007, 6asR -0.079, 3asR -0.092, 8asR -0.162, 14asR -0.319,
+#   15asR -0.363, 2asR -0.543, 16asR -0.828, 17asR -1.012; "q" (1, 5, 9asRq) does not fit (9asRq: 1,941 LABs)
+12asR
+4asR

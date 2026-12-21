@@ -15,10 +15,11 @@ firmware that the core loads at start.
 NDS Plus is a modified version of the Nintendo DS core for Analogue Pocket by
 GuardianSoul ([GuardianSoul/openfpga-NintendoDS](https://github.com/GuardianSoul/openfpga-NintendoDS),
 GPL-3.0-or-later), forked at version 0.5.5 (commit 4995b7c) in December 2026
-by florianalber. The changes are GPL-3.0-or-later (MIT in files whose header
-says MIT) and are listed in [CHANGELOG.md](CHANGELOG.md) and in the git
-history. "This project" and "the core" below mean the original core and, with
-it, the fork.
+by florianalber and brought up to version 0.5.6 (commit 788c8fb) on
+2026-12-20. The changes are GPL-3.0-or-later (MIT in files whose header says
+MIT) and are listed in [CHANGELOG.md](CHANGELOG.md) and in the git history.
+"This project" and "the core" below mean the original core and, with it, the
+fork.
 
 ## In the bitstream
 
@@ -93,6 +94,17 @@ by the same author, MIT:
   lowRISC's Ibex (copyright lowRISC contributors and 2018 ETH Zurich and
   University of Bologna), adapted to SERV by Abdul Wadood. It is under the
   Apache License 2.0 ([licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)).
+
+### NDS Plus
+
+- **Code:** parts of `rtl/pocket/core_top_ds.sv`, `nds_apf_host.sv` and
+  their neighbours: the screen gap (NDS Plus 57ccbb015), writing the save to
+  the SD card during play (2f3caf89d) and the SRAM timing within the chip's
+  rating (d72b2cb90), adapted to this core.
+- **Origin:** [NDS Plus](https://github.com/florianalber/nds-plus), a fork of
+  this core.
+- **Copyright:** 2026 florianalber.
+- **License:** GPL-3.0.
 
 ### This project's own files
 

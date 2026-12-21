@@ -2,6 +2,44 @@
 
 Each `## vX.Y.Z` section becomes the notes of that GitHub release.
 
+## v0.2.0
+
+NDS Plus now follows version 0.5.6 of GuardianSoul's
+[Nintendo DS core](https://github.com/GuardianSoul/openfpga-NintendoDS)
+(commit 788c8fb). GuardianSoul took the Screen Gap, the saves written during
+play and the SRAM timing fix from NDS Plus into 0.5.6, so NDS Plus uses the
+original's versions of them from now on.
+
+### Added (from the original's 0.5.6)
+
+- **Fog, edge outlines and shadow polygons** in 3D.
+- **Faster 3D geometry:** the geometry engine is now about 1.4 times slower
+  than a DS's in busy scenes (0.5.5: about 1.7).
+- **Picture in Picture:** a Screen Mode that shows the other screen small in
+  a corner; Select + L or R moves it, Select + L + R hides it.
+- **Touch: Mark Points:** each touch button can get its own fixed spot.
+- **Main RAM block writes as synchronous PSRAM bursts**, qualified by
+  GuardianSoul on a Pocket with a probe of over a billion words.
+- The Pocket's display modes (LCD presets) in the core's video settings.
+
+### Changed
+
+- **Screen Gap is now an option of Screen Mode** ("Show Screen Gap"), as in
+  the original, instead of its own checkbox. Set it again once after the
+  update.
+- **PSRAM burst writes are the original's.** NDS Plus 0.1.0 wrote every
+  main RAM write as a synchronous burst and the ARM9's dirty cache lines as
+  blocks. 0.5.6 has its own burst controller, measured on a Pocket, that
+  writes blocks (the 3D store's records, any client's 8- or 4-word blocks) as
+  bursts and single words asynchronously. NDS Plus takes that one; the gain
+  of the fork's variant had never been measured.
+- **The WiFi register stand-in is back** (the original's default). 0.1.0 had
+  removed it to make room for the save write-back; 0.5.6 fits both.
+
+### Notes
+
+- Built with Quartus Prime Lite 23.1.1 on GitHub Actions, as before.
+
 ## v0.1.0
 
 First public release of NDS Plus, a fork of GuardianSoul's
