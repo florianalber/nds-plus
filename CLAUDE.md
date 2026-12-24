@@ -1,0 +1,21 @@
+# NDS Plus
+Nintendo DS core for the Analogue Pocket (openFPGA), a fork of GuardianSoul/openfpga-NintendoDS. Since the move to 0.5.6 its RTL is the original's; the fork adds its own core id, the GitHub Actions build and releases.
+
+# Commands
+- Lint: `python3 tools/ds/qlint.py` (prints nothing when it passes)
+- Tests: `make fetch-tests`, then `make test` (needs Verilator, Icarus Verilog, Yosys, clang and lld, see `BUILDING.md`)
+- Build: push the branch. The `Build` workflow runs `scripts/build_ds.sh` for every seed in `.github/build-seeds`
+
+# Working rules
+- Run Quartus builds and seed sweeps on GitHub Actions.
+- Merge a pull request without asking once its build is green. Measurement pull requests stay unmerged.
+- Publish a release only when the owner asks for it. The `Release` workflow (from `main`, input `version`) needs a `## vX.Y.Z` section in `CHANGELOG.md`.
+- Never describe something as tested on a Pocket unless the owner reported that test.
+- Post nothing (issues, pull requests, comments) in upstream repositories unless the owner asks.
+- Updates from the original: where it has a feature too, take its version. Merge with a merge commit, not a squash, so the next update merges cleanly. Keep the fork's own files: this file, `.claude/`, `.github/build-seeds`, the `Build` and `Release` workflows, `tools/ds/pick_release_build.py`, the fork's parts of `tools/ds/package_release.py`, `CHANGELOG.md`, `README.md` and `THIRD_PARTY_NOTICES.md`.
+- Use the `verify` skill before finishing a change in behaviour.
+
+# Pitfalls
+- `BUILDING.md` names Quartus 25.1 and seed `1asR`. The fork builds with Quartus Lite 23.1.1, where `1asR` misses timing. `.github/build-seeds` holds the seeds that pass and the results of earlier sweeps.
+- The chip is full: 2 of 20 seeds passed for 0.5.6. Expect a seed sweep after any RTL change.
+- Packages from the `Build` workflow carry the original's core id and overwrite an installed original core. Only release packages use `florianalber.NDSPlus`. Say so when handing over a test package.
