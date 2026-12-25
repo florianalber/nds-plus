@@ -47,6 +47,13 @@ const KFn g_kern[OP_COUNT][KM_COUNT] = {
 	[OP_STM] = { k_stm_seq, NULL, k_stm_adv, NULL },
 };
 const KFn g_k_raw = k_raw;
+#ifdef HWREF_SCREEN
+// A line loaded, then made dirty in its first half or in both, a new line
+// each time: past the cache's size every load writes a dirty line back.
+K(k_dirty4, "", "ldr r2, [%0]\nstr r2, [%0], #32", 64)
+K(k_dirty8, "", "ldr r2, [%0]\nstr r2, [%0, #16]\nstr r2, [%0], #32", 64)
+const KFn g_k_dirty[2] = { k_dirty4, k_dirty8 };
+#endif
 const KFn g_k_nop64 = k_nop64;
 
 // Single shots; the loaded values are used so the timer read waits for them.
