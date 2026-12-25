@@ -16,6 +16,6 @@ Nintendo DS core for the Analogue Pocket (openFPGA), a fork of GuardianSoul/open
 - Use the `verify` skill before finishing a change in behaviour.
 
 # Pitfalls
-- `BUILDING.md` names Quartus 25.1 and seed `1asR`. The fork builds with Quartus Lite 23.1.1, where `1asR` misses timing. `.github/build-seeds` holds the seeds that pass and the results of earlier sweeps.
-- The chip is full: 2 of 20 seeds passed for 0.5.6. Expect a seed sweep after any RTL change.
+- `BUILDING.md` names Quartus 25.1 and the seed `9asRZUQAYCDJHSKbgg`. The fork builds with Quartus Lite 23.1.1 and without the letter `b`, which needs a netlist kept on the maintainer's machine. `.github/build-seeds` holds the seeds that pass and the results of earlier sweeps.
+- The chip is full: 0.6.0 fits only with the netlist pass (letter `Z`, `tools/netopt`), which takes hours. The `Build` workflow runs it once in the `netlist` job and caches the proven steps for the seeds. Any RTL change needs the pass again, then a seed sweep.
 - Packages from the `Build` workflow carry the original's core id and overwrite an installed original core. Only release packages use `florianalber.NDSPlus`. Say so when handing over a test package.

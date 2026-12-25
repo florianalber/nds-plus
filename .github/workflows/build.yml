@@ -1,6 +1,8 @@
 # Builds the core on GitHub Actions: scripts/build_ds.sh with Quartus Prime
 # Lite from a public image, one job per fitter seed. The seeds (with the
-# script's setting letters) are the lines of .github/build-seeds.
+# script's setting letters) are the lines of .github/build-seeds. The seed letter
+# Z's netlist pass (tools/netopt) takes hours, and all seeds with the same letters
+# share its proven steps: the netlist job computes them once and caches them.
 # The log ends with the result, the resource summary and the worst paths,
 # so a build can be read without downloading its artifacts.
 name: Build
@@ -13,8 +15,11 @@ on:
       - 'scripts/**'
       - 'sw/boot/**'
       - 'sw/scpu/**'
+      - 'sw/savestate/**'
+      - 'sw/cheats/**'
       - 'tools/ds/**'
       - 'tools/fit/**'
+      - 'tools/netopt/**'
       - 'tools/apf/**'
       - 'support/**'
       - '.github/workflows/build.yml'
@@ -40,6 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       list: ${{ steps.read.outputs.list }}
+      first: ${{ steps.read.outputs.first }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,9 +54,64 @@ jobs:
         run: |
           list=$(grep -v -e '^#' -e '^[[:space:]]*$' .github/build-seeds | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')
           echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "first=$(echo "$list" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0])')" >> "$GITHUB_OUTPUT"
+
+  # the netlist pass of the first seed's letters, for its steps alone; a seed job then takes them from
+  # the cache and repeats only the second synthesis and the checks after it. When the time runs out, the
+  # steps done so far are cached too, and a rerun goes on from there.
+  netlist:
+    needs: seeds
+    if: contains(needs.seeds.outputs.first, 'Z')
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: netopt-steps
+          key: netopt-steps-${{ github.run_id }}-
+          restore-keys: netopt-steps-
+      - name: Free disk space and pull Quartus
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker pull -q "$QUARTUS_IMAGE"
+      - name: Netlist pass (${{ needs.seeds.outputs.first }})
+        run: |
+          mkdir -p netopt-steps
+          timeout -k 60 325m docker run --rm --name netlist --user 0 --entrypoint bash -e SEED='${{ needs.seeds.outputs.first }}' \
+            -e DS_PREQUEUE=1 -e NETOPT_STORE_DIR=/work/netopt-steps -e NETOPT_ABC=/usr/bin/yosys-abc \
+            -v "$PWD":/work -w /work "$QUARTUS_IMAGE" .github/ci_build.sh
+      - name: Result
+        if: always()
+        run: |
+          docker kill netlist 2> /dev/null || true
+          sudo chown -R "$(id -u)" build netopt-steps 2> /dev/null || true
+          cat build/ds/netopt/summary.txt || true
+          tail -5 build/ds/netopt.log || true
+          grep -a -h '^Error' build/ds/map.log | head -20 || true
+          for f in $(ls -t build/ds/netopt/*.log 2> /dev/null | head -4); do echo "--- $f"; tail -5 "$f" | cut -c1-400; done
+          du -sh netopt-steps
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: netopt-steps
+          key: netopt-steps-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: netlist-logs
+          path: |
+            build/ds/*.log
+            build/ds/netopt/*.log
+            build/ds/netopt/*.txt
+          if-no-files-found: ignore
 
   build:
-    needs: seeds
+    needs: [seeds, netlist]
+    # without the letter Z there is no netlist job
+    if: ${{ !cancelled() && needs.seeds.result == 'success' && (needs.netlist.result == 'success' || needs.netlist.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -67,34 +128,17 @@ jobs:
           df -h /
       - name: Pull Quartus
         run: docker pull -q "$QUARTUS_IMAGE"
+      - uses: actions/cache/restore@v4
+        with:
+          path: netopt-steps
+          key: netopt-steps-${{ github.run_id }}-
+          restore-keys: netopt-steps-
       - name: Build (seed ${{ matrix.seed }})
         run: |
-          cat > ci_build.sh <<'SH'
-          set -e
-          q=$(find / -xdev -type f -name quartus_map -path '*/quartus/bin/*' 2>/dev/null | head -1)
-          [ -n "$q" ] || { echo "no quartus_map in the image"; exit 2; }
-          export PATH="$(dirname "$q"):$PATH" DEBIAN_FRONTEND=noninteractive
-          (apt-get update -qq && apt-get install -y -qq python3 python3-pil > /dev/null)   # PIL: package.py encodes the Pocket art
-          head -2 /etc/os-release
-          python3 --version
-          quartus_map --version
-          nproc
-          # a seed entry may carry one core_top_ds parameter, SEED@NAME=VALUE: that parameter's default for this build
-          seed=${SEED%%@*}
-          if [ "$seed" != "$SEED" ]; then
-            p=${SEED#*@}; n=${p%%=*}; v=${p#*=}
-            grep -q "parameter integer $n = " rtl/pocket/core_top_ds.sv || { echo "no core_top_ds parameter $n"; exit 2; }
-            sed -i "s/\\(parameter integer $n = \\)[^,]*,/\\1$v,/" rtl/pocket/core_top_ds.sv
-            grep -n "parameter integer $n = " rtl/pocket/core_top_ds.sv | cut -c1-80
-          fi
-          rc=0; scripts/build_ds.sh build/ds "$seed" || rc=$?
-          # the async SRAM's pin delays on this fit (ds.sdc cuts those paths): what a read leaves the chip
-          (cd build/ds && quartus_sta -t ../../tools/fit/sram_io_sta.tcl > sram_io.log 2>&1) || true
-          exit $rc
-          SH
           set +e
           docker run --rm --user 0 --entrypoint bash -e SEED='${{ matrix.seed }}' \
-            -v "$PWD":/work -w /work "$QUARTUS_IMAGE" ci_build.sh
+            -e NETOPT_STORE_DIR=/work/netopt-steps -e NETOPT_ABC=/usr/bin/yosys-abc \
+            -v "$PWD":/work -w /work "$QUARTUS_IMAGE" .github/ci_build.sh
           echo "rc=$?" | tee build.rc
           sudo chown -R "$(id -u)" build 2> /dev/null || true
       - name: Result
@@ -103,6 +147,7 @@ jobs:
           d=build/ds
           section() { echo; echo "===== $1 ====="; }
           section result;            cat $d/result.txt 2> /dev/null || echo "(no result.txt)"
+          section "netlist pass";    cat $d/netopt/summary.txt 2> /dev/null || true
           section "errors";          grep -a -h '^Error' $d/map.log $d/fit.log $d/asm.log $d/sta.log 2> /dev/null | head -40 || true
           section "licence and edition"; grep -a -h -i -m8 'licen\|Edition' $d/map.log 2> /dev/null || true
           r=$d/output_files/apf_top.fit.rpt
@@ -137,6 +182,8 @@ jobs:
           path: |
             build/ds/*.log
             build/ds/*.txt
+            build/ds/netopt/*.txt
+            build/ds/netopt/*.log
             build/ds/output_files/*.rpt
             build/ds/output_files/*.summary
           if-no-files-found: ignore

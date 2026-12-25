@@ -61,7 +61,7 @@ PLATFORM_JSON = {'platform': {'category': 'Handheld', 'name': 'Nintendo DS', 'ye
 # a build machine's paths
 PRIVATE = re.compile(r'/(?:home|run/media|tmp)/', re.I)
 # the About page: the fork's lines first, then the original's text (tools/ds/about.py)
-FORK_INFO = """NDS Plus {version}: a fork of GuardianSoul's Nintendo DS core ({upstream}), modified by {author}. Not the original core: report problems with NDS Plus at {repo}.
+FORK_INFO = """NDS Plus {version}, a fork by {author} of the core below. Not the original: report problems at {repo}.
 
 """
 
@@ -127,6 +127,7 @@ def main():
     if cheats:
         shutil.copyfile(boot.with_name('nds_cheat.bin'), sd/'Assets'/PLATFORM/CORE/'nds_cheat.bin')
         shutil.copytree(package/'SD/Assets/cheats', sd/'Assets/cheats')
+        (sd/'Assets/cheats/common/nds').mkdir(exist_ok=True)       # the lists' folder is empty: a workflow artifact loses it
 
     meta = load('core.json')
     # APF caps core.json descriptions at 63 characters.
@@ -138,7 +139,7 @@ def main():
     write('core.json', meta)
     # Analogue's AI-use declaration: Cores/<core id>/updaters.json lists the AI tools the core was made with
     write('updaters.json', {'declare_ai': AI_TOOLS})
-    (core/'info.txt').write_text(FORK_INFO.format(author=AUTHOR, repo=REPO, upstream=UPSTREAM, version=args.version)
+    (core/'info.txt').write_text(FORK_INFO.format(author=AUTHOR, repo=REPO, version=args.version)
                                  + ABOUT.format(author='GuardianSoul', repo=UPSTREAM))
 
     shutil.copyfile(ROOT/'LICENSE', core/'LICENSE.txt')
