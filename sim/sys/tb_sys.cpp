@@ -135,6 +135,8 @@ static void step(bool req = false, u32 cpu = 0, bool we = false, u32 be = 0, u32
     eval_edge();
     if (io_by_dma) { fill_pending = true; fill_data = top->io_rdata; }
     top->io_req = 0; top->io_pre = 0; top->io_tmr = 0; top->tmr_oh = 0; ext9 = 0; ext7 = 0;
+    // the fabric keeps a write's address, bytes and data for one more clock (S_WAIT); sys_math and sys_dma use that since 0.6.0
+    if (req && we) { top->m_ack = 0; eval_edge(); }
 }
 
 // A CPU register access at the current cycle, mirrored in the golden model.
@@ -381,7 +383,8 @@ static void test_irq(int n) {
             case 0: io(cpu, 0x208, true, rnd(2) ? 0xF : 0x1, rnd(2)); break;
             case 1: io(cpu, 0x210, true, rnd(2) ? 0xF : rnd(2) ? 0x3 : 0xC, (u32)r64()); break;
             case 2: io(cpu, 0x214, true, rnd(2) ? 0xF : 0x3, (u32)r64() & (u32)r64()); break;
-            case 3: io(cpu, 0x208 + 8 * rnd(2) + 4 * rnd(2), false); break;
+            // 0x20C has no register: nds_io answers it with 0 and does not ask this block, so its word is not checked
+            case 3: { u32 a = 0x208 + 8 * rnd(2) + 4 * rnd(2); io(cpu, a, false, 0xF, 0, a != 0x20C); break; }
             default: ext_irq(cpu, 1u << rnd(32)); step();
         }
         if (rnd(4) == 0) { ext_irq(cpu, 1u << rnd(32)); io(cpu, 0x214, true, 0xF, (u32)r64()); }

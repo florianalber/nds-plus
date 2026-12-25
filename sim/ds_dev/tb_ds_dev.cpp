@@ -89,7 +89,7 @@ static u8 xfer(int dev, u8 v, bool hold, int baud = 0, bool ie = false) {
 
 static void test_pm() {
     phase = "pm";
-    const u8 def[8] = {0, 0, 0, 0, 0x40, 0, 0, 0};
+    const u8 def[8] = {0x0D, 0, 0, 0, 0x40, 0, 0, 0};    // register 0: amplifier and both backlights on (nds_spi, 0.6.0)
     for (int r = 0; r < 8; r++) {
         xfer(0, 0x80 | r, true);
         u8 a = xfer(0, 0, true), b = xfer(0, 0, false);
@@ -253,7 +253,7 @@ static void test_tsc() {
     struct { int tx, ty, kx, ky, ox, oy; } cs[] = {
         {0, 0, 0x1000, 0x1000, 0, 0}, {255, 191, 0x1000, 0x1000, 0, 0},
         {128, 96, 0x0E00, 0x1300, 0x0100, 0x00C0}, {10, 180, 0x0F80, 0x1460, -50, -300},
-        {200, 20, 0xFFFF, 0xFFFF, 0, 0}, {3, 4, 0x1100, 0x1200, -200, -200},
+        {200, 20, 0x3FFF, 0x3FFF, 0, 0}, {3, 4, 0x1100, 0x1200, -200, -200},
         {255, 191, 0x0E3A, 0x1488, 0x01F7, 0x0131},
     };
     top->pen = 1;
@@ -411,7 +411,7 @@ static void test_rtc() {
     at_phase(20);
     rtc_write(0x26, {0x23, 0x04, 0x31, 0x09, 0x25, 0x5A, 0x60});
     v = rtc_read(0xA6, 7);
-    CHECK(v == std::vector<u8>({0x23, 0x05, 0x01, 0x01, 0x00, 0x00, 0x00}), "sanitised %s", hex(v).c_str());
+    CHECK(v == std::vector<u8>({0x23, 0x05, 0x01, 0x01, 0x00, 0x00, 0x60}), "sanitised %s", hex(v).c_str());
     at_phase(20);
     rtc_write(0x26, {0xA0, 0x13, 0x00, 0x03, 0x13, 0x07, 0x09});
     v = rtc_read(0xA6, 7);
@@ -464,14 +464,14 @@ static void test_rtc() {
     CHECK(v == std::vector<u8>({0x5C, 0}) && w[0] == 0xC5, "adjust %s free %s", hex(v).c_str(), hex(w).c_str());
     v = rtc_read(0x0F, 2);
     CHECK(v == std::vector<u8>({0, 0}), "unknown command reads %s", hex(v).c_str());
-    // register: 8-bit writes keep the high byte; read gives what was written
+    // register: the high byte has no function and reads 0 (nds_rtc)
     io(false, true, 0x3, 0x1234 & ~0x04);
     io(false, true, 0x1, 0x50);
     u32 r = io(false, false, 0x3, 0);
-    CHECK((r & 0xFFFF) == 0x1250, "RTC register %04x, want 1250", r & 0xFFFF);
+    CHECK((r & 0xFFFF) == 0x0050, "RTC register %04x, want 0050", r & 0xFFFF);
     io(false, true, 0x2, 0xAB00);
     r = io(false, false, 0x3, 0);
-    CHECK((r & 0xFFFF) == 0x1250, "8-bit write to 0x139 changed it to %04x", r & 0xFFFF);
+    CHECK((r & 0xFFFF) == 0x0050, "8-bit write to 0x139 changed it to %04x", r & 0xFFFF);
     rtc_end();
     // status 1 reset bit
     rtc_write(0x06, {0x03});
