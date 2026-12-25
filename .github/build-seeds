@@ -17,12 +17,7 @@
 #   15asR -0.363, 2asR -0.543, 16asR -0.828, 17asR -1.012; "q" (1, 5, 9asRq) does not fit (9asRq: 1,941 LABs)
 # on the original 0.6.0 the netlist pass (letter Z, tools/netopt) is needed to fit. The letters are the original's
 #   (9asRZUQAYCDJHSKbgg) without b, which needs the maintainer's kept netlist. Seeds with the same letters share one
-#   netlist pass, so keep the letters before "gg" the same for all lines. First sweep:
-9asRZUQAYCDJHSKgg
-1asRZUQAYCDJHSKgg
-2asRZUQAYCDJHSKgg
-3asRZUQAYCDJHSKgg
-4asRZUQAYCDJHSKgg
+#   netlist pass, so keep the letters before "gg" the same for all lines. First sweep
+#   (3791241) PASS 5asRZUQAYCDJHSKgg +0.063 (1,835 LABs); FAIL 3 -0.104, 1 -0.288, 7 -0.299, 12 -0.567, 2 -0.765,
+#   4 -1.041, 9 -1.193, all with the same letters (1,829-1,848 LABs)
 5asRZUQAYCDJHSKgg
-7asRZUQAYCDJHSKgg
-12asRZUQAYCDJHSKgg
