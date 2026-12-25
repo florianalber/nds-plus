@@ -18,8 +18,9 @@ florianalber.NDSPlus_<version>_<date>.zip, Analogue's recommended name:
   (Analogue's "declare_ai" list).
 
 It refuses a build whose result.txt doesn't say timing PASS, a diagnostics
-core, a missing save or boot ROM slot, or a build machine's path left in the
-package, binaries included. Test builds keep the original core's id
+core, a missing save or boot ROM slot, a package whose cheats or cartridge power
+don't match the build's switches (result.txt's SWITCHES line), or a build machine's
+path left in the package, binaries included. Test builds keep the original core's id
 (tools/ds/package.py). The Release workflow (.github/workflows/release.yml) runs this.
 
   python3 tools/ds/package_release.py build/ds/package --result build/ds/result.txt --version 0.2.0
@@ -37,6 +38,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from about import ABOUT  # noqa: E402
 import pocket_image  # noqa: E402
+import switches  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 AUTHOR = 'florianalber'
@@ -59,7 +61,7 @@ PLATFORM_JSON = {'platform': {'category': 'Handheld', 'name': 'Nintendo DS', 'ye
 # a build machine's paths
 PRIVATE = re.compile(r'/(?:home|run/media|tmp)/', re.I)
 # the About page: the fork's lines first, then the original's text (tools/ds/about.py)
-FORK_INFO = """NDS Plus {version}: a fork of GuardianSoul's Nintendo DS core ({upstream}), modified by {author}. Not the original core: report problems with NDS Plus at {repo}.
+FORK_INFO = """NDS Plus {version}, a fork by {author} of the core below. Not the original: report problems at {repo}.
 
 """
 
@@ -79,6 +81,8 @@ def main():
     parser.add_argument('--result', type=Path, required=True, help="build_ds.sh's result.txt")
     parser.add_argument('--version', required=True)
     parser.add_argument('--date', default=datetime.date.today().isoformat())
+    parser.add_argument('--without-cheats', action='store_true',
+                        help='the build has CHEATS 1, the package leaves them out (package.py --without-cheats)')
     parser.add_argument('--output', type=Path, default=ROOT/'build/release')
     args = parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+(-rc\d+)?', args.version): parser.error('version must look like 0.5.0 or 0.5.0-rc1')
@@ -104,20 +108,38 @@ def main():
     if 12 not in slots or slots[12].get('filename') != 'nds_boot.bin': parser.error('boot ROM slot missing')
     boot = package/'SD/Assets'/source_platform/cores[0].name/'nds_boot.bin'
     if not boot.is_file(): parser.error(f'{boot} missing')
+    sw = switches.from_result(result) or switches.read()      # an older result.txt: this checkout's source
+    program = boot.with_name('nds_cheat.bin')
+    has_cheats = (15 in slots and slots[15].get('filename') == 'nds_cheat.bin' and 16 in slots
+                  and program.is_file() and program.stat().st_size == 16384 and (package/'SD/Assets/cheats').is_dir())
+    if args.without_cheats:                # said twice, here and to package.py, so that neither happens by accident
+        if 15 in slots or 16 in slots or program.exists() or (package/'SD/Assets/cheats').exists():
+            parser.error('--without-cheats, but the package has cheats: package.py --without-cheats')
+    elif sw['CHEATS'] and not has_cheats:
+        parser.error('CHEATS is 1, but the cheat program or a slot of it (15, 16) is missing: package.py --cheats')
+    if not sw['CHEATS'] and (15 in slots or 16 in slots): parser.error('CHEATS is 0, but the package has the cheat slots')
+    power = load('core.json')['core']['framework']['hardware'].get('cartridge_adapter', -1)
+    if bool(sw['GBA_CART']) != (power == 0):
+        parser.error(f"GBA_CART is {sw['GBA_CART']}, but cartridge_adapter is {power}: package.py {'with' if sw['GBA_CART'] else 'without'} --gba-cart")
     (sd/'Assets'/PLATFORM/CORE).mkdir(parents=True)
     shutil.copyfile(boot, sd/'Assets'/PLATFORM/CORE/'nds_boot.bin')
+    cheats = 16 in slots                   # package.py --cheats: its program, the console file and the lists' empty folder
+    if cheats:
+        shutil.copyfile(boot.with_name('nds_cheat.bin'), sd/'Assets'/PLATFORM/CORE/'nds_cheat.bin')
+        shutil.copytree(package/'SD/Assets/cheats', sd/'Assets/cheats')
+        (sd/'Assets/cheats/common/nds').mkdir(exist_ok=True)       # the lists' folder is empty: a workflow artifact loses it
 
     meta = load('core.json')
     # APF caps core.json descriptions at 63 characters.
     DESCRIPTION = 'Nintendo DS. Fork of GuardianSoul.NintendoDS'
     assert len(DESCRIPTION) <= 63
-    meta['core']['metadata'].update(platform_ids=[PLATFORM], shortname=SHORTNAME,
+    meta['core']['metadata'].update(platform_ids=[PLATFORM, 'gba'] + ['cheats'] * cheats, shortname=SHORTNAME,
         description=DESCRIPTION, author=AUTHOR, url=REPO,
         version=args.version, date_release=args.date)
     write('core.json', meta)
     # Analogue's AI-use declaration: Cores/<core id>/updaters.json lists the AI tools the core was made with
     write('updaters.json', {'declare_ai': AI_TOOLS})
-    (core/'info.txt').write_text(FORK_INFO.format(author=AUTHOR, repo=REPO, upstream=UPSTREAM, version=args.version)
+    (core/'info.txt').write_text(FORK_INFO.format(author=AUTHOR, repo=REPO, version=args.version)
                                  + ABOUT.format(author='GuardianSoul', repo=UPSTREAM))
 
     shutil.copyfile(ROOT/'LICENSE', core/'LICENSE.txt')
@@ -149,10 +171,10 @@ def main():
     archive_path = out/f'{CORE}_{args.version}_{args.date}.zip'
     with zipfile.ZipFile(archive_path, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(sd.rglob('*')):
-            if path.is_file(): archive.write(path, path.relative_to(sd))
+            if path.is_file() or not any(path.iterdir()): archive.write(path, path.relative_to(sd))
     digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
     (out/'release-report.json').write_text(json.dumps(dict(
-        version=args.version, date=args.date, source_package=str(package),
+        version=args.version, date=args.date, switches=sw, cheats=cheats, source_package=str(package),
         fit_result=[l for l in result.splitlines() if l.startswith('RESULT')],
         rbf_r_sha256=digest(core/'bitstream.rbf_r'), zip=archive_path.name, zip_sha256=digest(archive_path)), indent=2)+'\n')
     (out/(archive_path.name+'.sha256')).write_text(f'{digest(archive_path)}  {archive_path.name}\n')
